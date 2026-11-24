@@ -2,7 +2,7 @@
 
 [中文](#中文说明)
 
-This guide explains how a market maker connects to SorDex on BNB Chain. Your funds stay in your own address. You only grant an allowance to the settlement contract, then quote with your own bot through the API.
+This guide explains how a market maker connects to SorDex on BNB Chain. Your funds stay in your own address. You only grant an allowance to the exchange contract, then quote with your own bot through the API.
 
 The flow has two parts:
 
@@ -15,8 +15,9 @@ The SorDex web app at `/mm` generates every parameter below from a simple form, 
 
 | Contract | Address |
 |---|---|
-| SignedQuoteSettler (settlement) | `0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d` |
-| ListingRegistry (pairs) | `0xBCb5f317FDeEeC3D5A98a98A99d6d60E849EA477` |
+| SorDexExchange (order book, matching and settlement; token allowances go here) | `0xE8aF8F4A1c5d453B03E9135C4Be880C736B3792C` |
+| QuoteGuard (quote cancellation, signing address, price range, custody mode; `verifyingContract` of the signatures) | `0x5b3E3a2549992eC0DE03564aDdd2033896b66291` |
+| ListingRegistry (pairs) | `0x0A9BE6D46B6d0D348A0919696B5a1E03440f5caF` |
 | USDT (quote token) | `0x55d398326f99059fF775485246999027B3197955` |
 
 All contracts are verified on BscScan. Pair IDs and base token addresses come from `GET /api/pairs`. Only pairs with `listingComplete: true` are open for market making.
@@ -40,11 +41,11 @@ Run the calls in this order.
 ```
 to:       <base token address of the pair>
 function: approve(address spender, uint256 amount)
-spender:  0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d   (settlement contract)
+spender:  0xE8aF8F4A1c5d453B03E9135C4Be880C736B3792C   (SorDexExchange)
 amount:   token amount in smallest units (amount × 10^decimals)
 ```
 
-The settlement contract can move at most this amount from the funding address when your sell quotes fill. Approve only what you plan to use for market making.
+The exchange contract can move at most this amount from the funding address when your sell quotes fill. Approve only what you plan to use for market making.
 
 ### 2. Approve USDT
 
@@ -53,7 +54,7 @@ Same as above, with `to` = USDT (`0x55d398326f99059fF775485246999027B3197955`, 1
 ### 3. Switch to "funds stay in my address"
 
 ```
-to:       0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d
+to:       0x5b3E3a2549992eC0DE03564aDdd2033896b66291   (QuoteGuard)
 function: setCustody(uint8 mode)
 mode:     1   (1 = funds stay in the funding address; 0 = market maker vault)
 ```
@@ -65,7 +66,7 @@ Fills are paid directly from the funding address within the allowances. This set
 Skip this step if the funding address is a regular wallet that signs its own quotes. A Safe or treasury contract must set one.
 
 ```
-to:       0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d
+to:       0x5b3E3a2549992eC0DE03564aDdd2033896b66291   (QuoteGuard)
 function: setAgent(address agent, uint64 expiry)
 agent:    the private-key address that signs quotes
 expiry:   Unix timestamp (seconds) when the authorization ends, e.g. now + 180 days
@@ -78,7 +79,7 @@ The signing address can only sign quotes. It cannot withdraw or transfer funds. 
 Quotes signed by a signing address only fill inside this range, so a leaked key cannot trade at absurd prices.
 
 ```
-to:       0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d
+to:       0x5b3E3a2549992eC0DE03564aDdd2033896b66291   (QuoteGuard)
 function: setPriceBand(uint256 pairId, uint256 minNum, uint256 minDen, uint256 maxNum, uint256 maxDen)
 ```
 
@@ -97,20 +98,21 @@ Any equivalent fraction works. The minimum must not exceed the maximum. To chang
 
 | Purpose | Call |
 |---|---|
-| Stop the settlement contract from moving a token | `approve(settlement, 0)` on that token |
+| Stop the exchange contract from moving a token | `approve(exchange, 0)` on that token |
 | Remove a signing address | `setAgent(agent, 0)`. Its quotes, including unexpired ones, are cancelled immediately |
 
 ### Example with `cast` (regular wallet)
 
 ```bash
-SETTLER=0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d
+EXCHANGE=0xE8aF8F4A1c5d453B03E9135C4Be880C736B3792C
+GUARD=0x5b3E3a2549992eC0DE03564aDdd2033896b66291
 RPC=https://bsc-dataseed.binance.org
-cast send $TOKEN "approve(address,uint256)" $SETTLER 1000000000000000000000000 --rpc-url $RPC --private-key $PRIVATE_KEY
-cast send 0x55d398326f99059fF775485246999027B3197955 "approve(address,uint256)" $SETTLER 500000000000000000 --rpc-url $RPC --private-key $PRIVATE_KEY
-cast send $SETTLER "setCustody(uint8)" 1 --rpc-url $RPC --private-key $PRIVATE_KEY
+cast send $TOKEN "approve(address,uint256)" $EXCHANGE 1000000000000000000000000 --rpc-url $RPC --private-key $PRIVATE_KEY
+cast send 0x55d398326f99059fF775485246999027B3197955 "approve(address,uint256)" $EXCHANGE 500000000000000000 --rpc-url $RPC --private-key $PRIVATE_KEY
+cast send $GUARD "setCustody(uint8)" 1 --rpc-url $RPC --private-key $PRIVATE_KEY
 # Only if another address signs quotes:
-cast send $SETTLER "setAgent(address,uint64)" $SIGNER $(( $(date +%s) + 180*86400 )) --rpc-url $RPC --private-key $PRIVATE_KEY
-cast send $SETTLER "setPriceBand(uint256,uint256,uint256,uint256,uint256)" $PAIR_ID 600000 1000000000000 240000 100000000000 --rpc-url $RPC --private-key $PRIVATE_KEY
+cast send $GUARD "setAgent(address,uint64)" $SIGNER $(( $(date +%s) + 180*86400 )) --rpc-url $RPC --private-key $PRIVATE_KEY
+cast send $GUARD "setPriceBand(uint256,uint256,uint256,uint256,uint256)" $PAIR_ID 600000 1000000000000 240000 100000000000 --rpc-url $RPC --private-key $PRIVATE_KEY
 ```
 
 ### Example with Safe
@@ -124,7 +126,7 @@ Open Safe → Apps → Transaction Builder and add the calls above (or drag in t
   "meta": { "name": "SORDEX market maker setup" },
   "transactions": [
     { "to": "<token>", "value": "0", "data": "0x095ea7b3…" },
-    { "to": "0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d", "value": "0", "data": "0x…" }
+    { "to": "0x5b3E3a2549992eC0DE03564aDdd2033896b66291", "value": "0", "data": "0x…" }
   ]
 }
 ```
@@ -144,7 +146,7 @@ The key is bound to the **funding address** and to an IP allowlist. It is shown 
 `POST /api/mm/issue` with an EIP-712 signature:
 
 ```
-domain:  { name: "SorDexMMAccess", version: "1", chainId: 56, verifyingContract: <settlement contract> }
+domain:  { name: "SorDexMMAccess", version: "1", chainId: 56, verifyingContract: 0x5b3E3a2549992eC0DE03564aDdd2033896b66291 (QuoteGuard) }
 type:    MMAccess(address maker, string action, string ips, uint256 deadline, uint256 nonce)
 message: maker = funding address, action = "issue", ips = allowlist joined by ";",
          deadline = Unix seconds (at most 1 hour ahead), nonce = any increasing number (e.g. milliseconds)
@@ -173,7 +175,7 @@ Quotes signed by a signing address must:
 
 ## 中文说明
 
-做市商的资金始终留在自己的地址里，只给结算合约授权额度，然后用自己的程序通过 API 报价。
+做市商的资金始终留在自己的地址里，只给撮合合约授权额度，然后用自己的程序通过 API 报价。
 
 接入分两步：
 
@@ -183,7 +185,8 @@ Quotes signed by a signing address must:
 SorDex 网页的 `/mm` 页面可以根据表单自动生成下面所有参数，提供复制按钮、Safe 批量交易文件和可直接运行的 `cast` 命令。
 
 **合约地址**（BNB Chain 主网）：
-- 结算合约 SignedQuoteSettler：`0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d`
+- 撮合结算合约 SorDexExchange（代币授权给它）：`0xE8aF8F4A1c5d453B03E9135C4Be880C736B3792C`
+- 报价守卫 QuoteGuard（作废、签报价地址、价格区间、资金模式；签名的 verifyingContract）：`0x5b3E3a2549992eC0DE03564aDdd2033896b66291`
 - USDT：`0x55d398326f99059fF775485246999027B3197955`
 - 交易对编号和代币地址从 `GET /api/pairs` 取；只有 `listingComplete: true` 的交易对可以做市。
 
@@ -191,14 +194,14 @@ SorDex 网页的 `/mm` 页面可以根据表单自动生成下面所有参数，
 
 | 顺序 | 调用 | 说明 |
 |---|---|---|
-| 1 | 代币 `approve(结算合约, 数量)` | 数量按代币精度换算成最小单位；卖单最多卖出这么多 |
-| 2 | USDT `approve(结算合约, 数量)` | 买单最多花掉这么多 |
-| 3 | 结算合约 `setCustody(1)` | 改为"资金留在自己地址"。对资金地址的所有交易对生效，执行后之前签过的报价全部作废 |
-| 4 | 结算合约 `setAgent(签报价地址, 到期时间)` | 仅当另一个私钥地址签报价时需要；Safe 和金库合约必须设置。到期时间用 Unix 秒 |
-| 5 | 结算合约 `setPriceBand(交易对, 最低价分子, 分母, 最高价分子, 分母)` | 使用签报价地址时必须设置。价格用最小单位的分数表示：`原始价格 = USDT 价格 × 10^(USDT 精度 − 代币精度)` |
+| 1 | 代币 `approve(撮合合约, 数量)` | 数量按代币精度换算成最小单位；卖单最多卖出这么多 |
+| 2 | USDT `approve(撮合合约, 数量)` | 买单最多花掉这么多 |
+| 3 | 报价守卫 `setCustody(1)` | 改为"资金留在自己地址"。对资金地址的所有交易对生效，执行后之前签过的报价全部作废 |
+| 4 | 报价守卫 `setAgent(签报价地址, 到期时间)` | 仅当另一个私钥地址签报价时需要；Safe 和金库合约必须设置。到期时间用 Unix 秒 |
+| 5 | 报价守卫 `setPriceBand(交易对, 最低价分子, 分母, 最高价分子, 分母)` | 使用签报价地址时必须设置。价格用最小单位的分数表示：`原始价格 = USDT 价格 × 10^(USDT 精度 − 代币精度)` |
 
 **撤销**：
-- 授权额度归零：对该代币调用 `approve(结算合约, 0)`。
+- 授权额度归零：对该代币调用 `approve(撮合合约, 0)`。
 - 取消签报价地址：调用 `setAgent(地址, 0)`。这个地址签过的报价，包括还没过期的，立即全部作废。
 
 **获取 API Key**：

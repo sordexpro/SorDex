@@ -162,7 +162,7 @@ body.en [data-lang="zh"]{display:none}
     <section id="base">
       <div data-lang="zh">
         <h2>基址 · 鉴权 · 限流</h2>
-        <p><b>基址</b>：<code class="inl">https://sordexpro.com/api</code>，所有路径拼在其后，返回 JSON。</p>
+        <p><b>基址</b>：<code class="inl">https://sordex.io/api</code>，所有路径拼在其后，返回 JSON。</p>
         <p><b>鉴权</b>：只读接口无需鉴权。做市报价按 <a href="#admission">报价准入</a>规则，带 <code class="inl">x-mm-key</code> 请求头或满足金库余额条件。做市管理接口（申领 Key、托管订阅等）用钱包 EIP-712 签名鉴权，无账户密码体系。</p>
         <p><b>限流</b>（按 IP）：</p>
         <table>
@@ -178,7 +178,7 @@ body.en [data-lang="zh"]{display:none}
       </div>
       <div data-lang="en">
         <h2>Base · Auth · Limits</h2>
-        <p><b>Base URL</b>: <code class="inl">https://sordexpro.com/api</code>. Append each path; responses are JSON.</p>
+        <p><b>Base URL</b>: <code class="inl">https://sordex.io/api</code>. Append each path; responses are JSON.</p>
         <p><b>Auth</b>: read endpoints need none. Quoting follows the <a href="#admission">quote admission</a> rules — send an <code class="inl">x-mm-key</code> header or meet the vault-balance condition. Market-making management endpoints (key issuance, hosted subscription) authenticate by wallet EIP-712 signature; there are no account passwords.</p>
         <p><b>Rate limits</b> (per IP):</p>
         <table>
@@ -383,7 +383,7 @@ body.en [data-lang="zh"]{display:none}
       <div data-lang="zh">
         <h2>WebSocket</h2>
         <div class="ep"><div class="ep-head"><span class="m ws">WS</span><span class="path">/ws</span><span class="auth">无鉴权</span></div><div class="ep-desc">实时推送，无需轮询。消息有三种：<code class="inl">{type:"hello", …统计}</code>（连接成功即收，重连后也会收到）；<code class="inl">{type:"update", block, pairs}</code>（盘口、成交或做市报价有变化；<code>pairs</code> 是受影响的交易对 id 数组，<code>null</code> 表示全部），收到后再用 REST 拉取你关心的数据；<code class="inl">{type:"hb"}</code>（每 25 秒一次心跳，超过 70 秒没收到任何消息请主动重连）。同一 IP 最多 20 条连接；断线请指数退避重连，重连成功后先拉一次最新数据以补上断线期间的变化。</div></div>
-        <pre>const ws = new WebSocket(<span class="s">"wss://sordexpro.com/api/ws"</span>);
+        <pre>const ws = new WebSocket(<span class="s">"wss://sordex.io/api/ws"</span>);
 ws.onmessage = (e) =&gt; {
   const ev = JSON.parse(e.data);
   <span class="c">// { type:"hello" } | { type:"update", block, pairs:["1"]|null } | { type:"hb" }</span>
@@ -393,7 +393,7 @@ ws.onmessage = (e) =&gt; {
       <div data-lang="en">
         <h2>WebSocket</h2>
         <div class="ep"><div class="ep-head"><span class="m ws">WS</span><span class="path">/ws</span><span class="auth">no auth</span></div><div class="ep-desc">Live push, so you do not need to poll. Three message types: <code class="inl">{type:"hello", …stats}</code> (sent on connect, and again after a reconnect); <code class="inl">{type:"update", block, pairs}</code> (the book, trades or maker quotes changed; <code>pairs</code> is an array of affected pair ids, <code>null</code> means all) &ndash; fetch what you need over REST when it arrives; and <code class="inl">{type:"hb"}</code> (a heartbeat every 25 seconds; if you receive nothing for 70 seconds, reconnect). At most 20 connections per IP. Reconnect with exponential backoff, and refetch the latest data once after reconnecting to cover the gap.</div></div>
-        <pre>const ws = new WebSocket(<span class="s">"wss://sordexpro.com/api/ws"</span>);
+        <pre>const ws = new WebSocket(<span class="s">"wss://sordex.io/api/ws"</span>);
 ws.onmessage = (e) =&gt; {
   const ev = JSON.parse(e.data);
   <span class="c">// { type:"hello" } | { type:"update", block, pairs:["1"]|null } | { type:"hb" }</span>
@@ -543,7 +543,7 @@ ws.onmessage = (e) =&gt; {
           <tr><td>params.priceSource</td><td class="d">锚价来源：fixed / binance（book 已停用：以自家盘口为锚容易被尘埃单拖偏）</td></tr>
           <tr><td>params.fixedPrice</td><td class="d">固定锚价（priceSource=fixed 时）</td></tr>
           <tr><td>params.binanceSymbol</td><td class="d">外部行情符号（priceSource=binance 时）</td></tr>
-          <tr><td>params.levels</td><td class="d">单边挂单档数（1~20）</td></tr>
+          <tr><td>params.levels</td><td class="d">单边挂单档数（1~20）。注意：托管做市的档数、区间宽度、价差按注入资金量自动计算（公开规则），levels / halfSpreadBps / rangeWidthBps 只做签名校验，传了不改变实际布单</td></tr>
           <tr><td>params.halfSpreadBps</td><td class="d">半价差（基点，1~2000）</td></tr>
           <tr><td>params.rangeWidthBps</td><td class="d">布单价格带宽（基点，10~5000）</td></tr>
           <tr><td>signature / deadline / nonce</td><td class="d">对 MMSubscribe 的 EIP-712 签名，见 <a href="#eip712">EIP-712</a></td></tr>
@@ -570,7 +570,7 @@ ws.onmessage = (e) =&gt; {
           <tr><td>params.priceSource</td><td class="d">anchor price source: fixed / binance ("book" is no longer accepted: anchoring on our own book can be pushed by tiny orders)</td></tr>
           <tr><td>params.fixedPrice</td><td class="d">fixed anchor price (when priceSource=fixed)</td></tr>
           <tr><td>params.binanceSymbol</td><td class="d">external feed symbol (when priceSource=binance)</td></tr>
-          <tr><td>params.levels</td><td class="d">levels per side (1–20)</td></tr>
+          <tr><td>params.levels</td><td class="d">levels per side (1–20). Note: for hosted market making the number of levels, range width and spread are computed automatically from the funds you put in (public rule set); levels / halfSpreadBps / rangeWidthBps are only checked as part of the signature and do not change the actual ladder</td></tr>
           <tr><td>params.halfSpreadBps</td><td class="d">half spread in bps (1–2000)</td></tr>
           <tr><td>params.rangeWidthBps</td><td class="d">ladder price-band width in bps (10–5000)</td></tr>
           <tr><td>signature / deadline / nonce</td><td class="d">EIP-712 signature over MMSubscribe; see <a href="#eip712">EIP-712</a></td></tr>
@@ -734,7 +734,7 @@ x-api-key: sdx_mk_…
         <h3>Queries</h3>
         <div class="ep"><div class="ep-head"><span class="m get">GET</span><span class="path">/v1/trade/orders?pairId=&amp;status=open&amp;limit=100</span><span class="auth">x-api-key</span></div><div class="ep-desc">Your on-chain orders. <code class="inl">status</code> can be <code class="inl">open</code> (default), <code class="inl">filled</code>, <code class="inl">cancelled</code>, <code class="inl">expired</code> or <code class="inl">all</code>.</div></div>
         <div class="ep"><div class="ep-head"><span class="m get">GET</span><span class="path">/v1/trade/fills?pairId=&amp;limit=100</span><span class="auth">x-api-key</span></div><div class="ep-desc">Your fills, newest first: takes, your resting orders being filled, and market-maker vault fills.</div></div>
-        <div class="ep"><div class="ep-head"><span class="m get">GET</span><span class="path">/v1/trade/balances</span><span class="auth">x-api-key</span></div><div class="ep-desc">Wallet balances of every token used by a pair, allowances to the order book and the signed-quote settler, and the amount locked in your sell orders.</div></div>
+        <div class="ep"><div class="ep-head"><span class="m get">GET</span><span class="path">/v1/trade/balances</span><span class="auth">x-api-key</span></div><div class="ep-desc">Wallet balances of every token used by a pair, the allowance to the exchange contract (the only contract you need to approve), and the amount locked in your sell orders.</div></div>
         <div class="ep"><div class="ep-head"><span class="m get">GET</span><span class="path">/v1/trade/tx/:hash</span><span class="auth">x-api-key</span></div><div class="ep-desc">Result of a transaction: <code class="inl">pending</code>, <code class="inl">success</code> or <code class="inl">reverted</code>, plus any fills already indexed.</div></div>
       </div>
     </section>
@@ -745,8 +745,8 @@ x-api-key: sdx_mk_…
         <p>做市相关签名共用主网参数 <code class="inl">chainId: 56</code>、<code class="inl">verifyingContract: SignedQuoteSettler</code>。三套域：</p>
         <h3>SignedQuote（报价单）</h3>
         <pre>domain = {
-  <span class="k">name</span>:<span class="s">"SorDexSignedQuote"</span>, <span class="k">version</span>:<span class="s">"1"</span>,
-  <span class="k">chainId</span>:56, <span class="k">verifyingContract</span>:<span class="s">"0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d"</span>  <span class="c">// Settler</span>
+  <span class="k">name</span>:<span class="s">"SorDexQuote"</span>, <span class="k">version</span>:<span class="s">"13"</span>,
+  <span class="k">chainId</span>:56, <span class="k">verifyingContract</span>:<span class="s">"0x0eF5BA82bdbb2F4Feecd66a2753A188309A60357"</span>  <span class="c">// QuoteGuard</span>
 }
 
 SignedQuote {
@@ -759,6 +759,7 @@ SignedQuote {
   <span class="p">uint64</span>  expiry;   <span class="c">// 到期时间戳（秒）。必填，不能为 0，且不能超过当前时间 + 840 秒（14 分钟）；到期自然失效</span>
   <span class="p">uint256</span> nonce;    <span class="c">// 须 &gt;= minValidNonce(maker)</span>
   <span class="p">uint256</span> salt;     <span class="c">// 每档唯一，去重</span>
+  <span class="p">bool</span>    postOnly; <span class="c">// true = 只做挂单方：撮合时若这张报价是吃单方就跳过；不填按 false</span>
 }</pre>
         <div class="note">成交额（quote 最小单位）= baseQty × priceNum / priceDen。quoteHash 可由 <code class="inl">SignedQuoteSettler.hashQuote(quote)</code> 读到，或取 <code class="inl">POST /quote</code> 返回的 <code class="inl">hash</code>。</div>
         <h3>MMAccess（Key 申领 / 改白名单）</h3>
@@ -788,8 +789,8 @@ MMUnsubscribe { <span class="p">address</span> maker; <span class="p">uint256</s
         <p>Market-making signatures share the mainnet parameters <code class="inl">chainId: 56</code> and <code class="inl">verifyingContract: SignedQuoteSettler</code>. Three domains:</p>
         <h3>SignedQuote</h3>
         <pre>domain = {
-  <span class="k">name</span>:<span class="s">"SorDexSignedQuote"</span>, <span class="k">version</span>:<span class="s">"1"</span>,
-  <span class="k">chainId</span>:56, <span class="k">verifyingContract</span>:<span class="s">"0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d"</span>  <span class="c">// Settler</span>
+  <span class="k">name</span>:<span class="s">"SorDexQuote"</span>, <span class="k">version</span>:<span class="s">"13"</span>,
+  <span class="k">chainId</span>:56, <span class="k">verifyingContract</span>:<span class="s">"0x0eF5BA82bdbb2F4Feecd66a2753A188309A60357"</span>  <span class="c">// QuoteGuard</span>
 }
 
 SignedQuote {
@@ -802,6 +803,7 @@ SignedQuote {
   <span class="p">uint64</span>  expiry;   <span class="c">// expiry, unix sec. Required: must not be 0 and at most now + 840 s (14 min); self-expires</span>
   <span class="p">uint256</span> nonce;    <span class="c">// must be &gt;= minValidNonce(maker)</span>
   <span class="p">uint256</span> salt;     <span class="c">// unique per level, for dedup</span>
+  <span class="p">bool</span>    postOnly; <span class="c">// true = maker only: skipped whenever this quote would be the taker; defaults to false</span>
 }</pre>
         <div class="note">Notional (quote smallest units) = baseQty × priceNum / priceDen. The quoteHash comes from <code class="inl">SignedQuoteSettler.hashQuote(quote)</code> or the <code class="inl">hash</code> field returned by <code class="inl">POST /quote</code>.</div>
         <h3>MMAccess (key issuance / IP update)</h3>
@@ -989,13 +991,12 @@ function sordexTax() external view
         <p>BSC 主网部署地址（chainId 56）。接入前请在 BscScan 核对。</p>
         <table class="addr-tbl">
           <tr><th>合约</th><th>地址</th></tr>
-          <tr><td class="a">ListingRegistry</td><td>0xBCb5f317FDeEeC3D5A98a98A99d6d60E849EA477</td></tr>
-          <tr><td class="a">SettlementOrderBook</td><td>0x3beCfBF418b46712A10a26212255B01823B81505</td></tr>
-          <tr><td class="a">MMCollateralVault</td><td>0x269d78A4E302A5E78Fdb6681D9D4fF002e86E63b</td></tr>
-          <tr><td class="a">SignedQuoteSettler</td><td>0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d</td></tr>
-          <tr><td class="a">MixedTakeRouter</td><td>0xf8Bd78ed7622Bb3976BebB03D99eA5AAff71022D</td></tr>
-          <tr><td class="a">MarketMakerRegistry</td><td>0xBFF929d9acFA13eCd81812a98dFa946c6a37A94B</td></tr>
-          <tr><td class="a">FeeVault</td><td>0x2b0934913FEF658F0628F004Ff5451aF2b8C21e6</td></tr>
+          <tr><td class="a">ListingRegistry</td><td>0x7fb996540C241e89abB26605f124B32DDBe465DC</td></tr>
+          <tr><td class="a">SorDexExchange</td><td>0x39f1721CC9B1a0Bc9D5459137290B7095046bA8b</td></tr>
+          <tr><td class="a">MMCollateralVault</td><td>0x577fc72d7e9778151fa42714Db881A3630D3c38B</td></tr>
+          <tr><td class="a">QuoteGuard</td><td>0x0eF5BA82bdbb2F4Feecd66a2753A188309A60357</td></tr>
+          <tr><td class="a">MarketMakerRegistry</td><td>0x8F8F091a3EFB9a79BcfE9737bAe3294226a4b858</td></tr>
+          <tr><td class="a">FeeVault</td><td>0x4441e4b5353F563A6585e9A271CD4E1fD1bFc234</td></tr>
           <tr><td class="a">USDT (quote)</td><td>0x55d398326f99059fF775485246999027B3197955</td></tr>
         </table>
       </div>
@@ -1004,13 +1005,12 @@ function sordexTax() external view
         <p>BSC mainnet deployment (chainId 56). Verify on BscScan before integrating.</p>
         <table class="addr-tbl">
           <tr><th>contract</th><th>address</th></tr>
-          <tr><td class="a">ListingRegistry</td><td>0xBCb5f317FDeEeC3D5A98a98A99d6d60E849EA477</td></tr>
-          <tr><td class="a">SettlementOrderBook</td><td>0x3beCfBF418b46712A10a26212255B01823B81505</td></tr>
-          <tr><td class="a">MMCollateralVault</td><td>0x269d78A4E302A5E78Fdb6681D9D4fF002e86E63b</td></tr>
-          <tr><td class="a">SignedQuoteSettler</td><td>0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d</td></tr>
-          <tr><td class="a">MixedTakeRouter</td><td>0xf8Bd78ed7622Bb3976BebB03D99eA5AAff71022D</td></tr>
-          <tr><td class="a">MarketMakerRegistry</td><td>0xBFF929d9acFA13eCd81812a98dFa946c6a37A94B</td></tr>
-          <tr><td class="a">FeeVault</td><td>0x2b0934913FEF658F0628F004Ff5451aF2b8C21e6</td></tr>
+          <tr><td class="a">ListingRegistry</td><td>0x7fb996540C241e89abB26605f124B32DDBe465DC</td></tr>
+          <tr><td class="a">SorDexExchange</td><td>0x39f1721CC9B1a0Bc9D5459137290B7095046bA8b</td></tr>
+          <tr><td class="a">MMCollateralVault</td><td>0x577fc72d7e9778151fa42714Db881A3630D3c38B</td></tr>
+          <tr><td class="a">QuoteGuard</td><td>0x0eF5BA82bdbb2F4Feecd66a2753A188309A60357</td></tr>
+          <tr><td class="a">MarketMakerRegistry</td><td>0x8F8F091a3EFB9a79BcfE9737bAe3294226a4b858</td></tr>
+          <tr><td class="a">FeeVault</td><td>0x4441e4b5353F563A6585e9A271CD4E1fD1bFc234</td></tr>
           <tr><td class="a">USDT (quote)</td><td>0x55d398326f99059fF775485246999027B3197955</td></tr>
         </table>
       </div>
@@ -1024,7 +1024,7 @@ function sordexTax() external view
         <pre>placeBuy(pairId, qty, priceNum, priceDen, expiry)    <span class="c">// 挂买单，锁 USDT</span>
 placeSell(pairId, qty, priceNum, priceDen, expiry)   <span class="c">// 挂卖单，锁 base</span>
 cancelOrder(id)                                      <span class="c">// 撤单</span>
-amendOrder(id, newPriceNum, newPriceDen, newQty)     <span class="c">// 改价 / 改量</span></pre>
+amendOrder(id, newPriceNum, newPriceDen, newQty, deadline)   <span class="c">// 改价 / 改量；deadline 之后上链会失败</span></pre>
         <h3>MixedTakeRouter</h3>
         <pre>takeMixed(params)   <span class="c">// 一笔同时吃链上 A 单 + 签名 B 单，带代付接口</span></pre>
         <h3>MMCollateralVault</h3>
@@ -1040,7 +1040,7 @@ isAuthorizedAgent(maker, agent) <span class="c">// 查代理授权</span></pre>
         <h3>ListingRegistry</h3>
         <pre>createPair(base, tickNum, tickDen, minBaseQty, minNotional, openTime)  <span class="c">// 无许可建对</span>
 getPair(pairId)  <span class="c">// 读交易对链上参数</span></pre>
-        <div class="note">新签报价的 <code class="inl">nonce</code> 须 ≥ <code class="inl">minValidNonce(maker)</code>，否则一出生即无效。启动时先读一次对齐。切换托管模式、撤销代理、或代理到期后重新授权时，水位会一次推进 1,000,000，之前签的单全部作废，需要重新读水位后再签。</div>
+        <div class="note">新签报价的 <code class="inl">nonce</code> 须 ≥ <code class="inl">minValidNonce(maker)</code>，否则一出生即无效。启动时先读一次对齐。切换托管模式、撤销代理、或代理到期后重新授权时，水位会一次推进 1,000,000，之前签的单全部作废，需要重新读水位后再签。同样会推进 1,000,000 的还有：撤销或更换托管方（<code class="inl">setHost</code>）、暂停后恢复报价（<code class="inl">setQuotingPaused(maker, false)</code>）、平台托管方遇到价格跳变或退订时的链上作废（<code class="inl">cancelQuoteUpToFor</code>）。做市程序收到报价被拒（QuoteVoided）时重新读水位即可。</div>
         <div class="note">直接调合约吃单时，请一律带"最少到手量"：<code class="inl">takeMixed</code> 的 <code class="inl">minTakerOut</code> 不要传 0，订单簿用 <code class="inl">takeOrdersMin</code>。代币声明的税率在成交时按实时值收取，不带下限的话，代币方在你成交前临时调高税率，你会少收到币。</div>
         <div class="note">挂限价单前先确认价格不会和对面最优价立即成交。能立即成交的部分请走 <code class="inl">takeMixed</code> 吃单，剩下的再挂；直接挂上去的话，任何人都可以另挂一张按你限价的对手单来撮合，你会按自己的限价、而不是盘口更好的价格成交。</div>
       </div>
@@ -1051,7 +1051,7 @@ getPair(pairId)  <span class="c">// 读交易对链上参数</span></pre>
         <pre>placeBuy(pairId, qty, priceNum, priceDen, expiry)    <span class="c">// bid, locks USDT</span>
 placeSell(pairId, qty, priceNum, priceDen, expiry)   <span class="c">// ask, locks base</span>
 cancelOrder(id)                                      <span class="c">// cancel</span>
-amendOrder(id, newPriceNum, newPriceDen, newQty)     <span class="c">// reprice / resize</span></pre>
+amendOrder(id, newPriceNum, newPriceDen, newQty, deadline)   <span class="c">// reprice / resize; fails if mined after deadline</span></pre>
         <h3>MixedTakeRouter</h3>
         <pre>takeMixed(params)   <span class="c">// take on-chain A-orders + signed B-orders in one tx, with on-behalf interface</span></pre>
         <h3>MMCollateralVault</h3>
@@ -1067,7 +1067,7 @@ isAuthorizedAgent(maker, agent) <span class="c">// check agent authorization</sp
         <h3>ListingRegistry</h3>
         <pre>createPair(base, tickNum, tickDen, minBaseQty, minNotional, openTime)  <span class="c">// permissionless listing</span>
 getPair(pairId)  <span class="c">// read on-chain pair parameters</span></pre>
-        <div class="note">A new quote's <code class="inl">nonce</code> must be ≥ <code class="inl">minValidNonce(maker)</code>, otherwise it is born invalid. Read it once at startup to align. Switching custody mode, revoking an agent, or re-authorizing an agent after it expired moves the watermark forward by 1,000,000 at once; every quote signed before that is void, so read the watermark again before signing.</div>
+        <div class="note">A new quote's <code class="inl">nonce</code> must be ≥ <code class="inl">minValidNonce(maker)</code>, otherwise it is born invalid. Read it once at startup to align. Switching custody mode, revoking an agent, or re-authorizing an agent after it expired moves the watermark forward by 1,000,000 at once; every quote signed before that is void, so read the watermark again before signing. The same 1,000,000 jump also happens when you revoke or change your host (<code class="inl">setHost</code>), when quoting is resumed after a pause (<code class="inl">setQuotingPaused(maker, false)</code>), and when the platform host voids quotes on chain after a price jump or an unsubscribe (<code class="inl">cancelQuoteUpToFor</code>). If your bot sees quotes rejected as QuoteVoided, just read the watermark again.</div>
         <div class="note">When you take directly on the contracts, always set a minimum amount out: never pass 0 for <code class="inl">minTakerOut</code> in <code class="inl">takeMixed</code>, and use <code class="inl">takeOrdersMin</code> on the order book. Declared token taxes are charged at the live rate when you trade, so without a minimum a token owner could raise the tax just before your trade and you would receive fewer tokens.</div>
         <div class="note">Before resting a limit order, make sure its price would not trade immediately against the best price on the other side. Take the marketable part with <code class="inl">takeMixed</code> and rest only the remainder. Otherwise anyone can place an opposite order at your limit and match it, and you fill at your own limit instead of the better book price.</div>
       </div>

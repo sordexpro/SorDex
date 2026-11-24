@@ -1,5 +1,5 @@
 // Local development server: serves ./public and proxies /api, /ws and /rpc to a SorDex backend.
-// Usage: node scripts/dev-server.mjs   (PORT=8080 UPSTREAM=https://sordexpro.com)
+// Usage: node scripts/dev-server.mjs   (PORT=8080 UPSTREAM=https://sordex.io)
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const PORT = Number(process.env.PORT || 8080);
-const UPSTREAM = new URL(process.env.UPSTREAM || 'https://sordexpro.com');
+const UPSTREAM = new URL(process.env.UPSTREAM || 'https://sordex.io');
 const lib = UPSTREAM.protocol === 'https:' ? https : http;
 const PROXY = /^\/(api|ws|rpc)(\/|$|\?)/;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

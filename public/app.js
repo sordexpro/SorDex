@@ -10,9 +10,12 @@ const CONFIG = {
   feeVault: window.__SORDEX__.feeVault,
   settler: window.__SORDEX__.settler,
   router: window.__SORDEX__.router,
+
+  exchange: window.__SORDEX__.exchange || window.__SORDEX__.book,
   vault: window.__SORDEX__.vault,
   mmRegistry: window.__SORDEX__.mmRegistry,
   quoteToken: window.__SORDEX__.quoteToken,
+  mmHost: window.__SORDEX__.mmHost,
   chainId: window.__SORDEX__.chainId,
 
   apiBase: window.__SORDEX__.apiBase || '/api',
@@ -27,14 +30,19 @@ const CHAIN = {
 
 const api = (path) => CONFIG.apiBase + path;
 
+const QUOTE_T = '(address maker,uint256 pairId,uint8 side,uint256 priceNum,uint256 priceDen,uint256 baseQty,uint64 expiry,uint256 nonce,uint256 salt,bool postOnly)';
+const REF_T = `(uint8 kind,uint256 id,${QUOTE_T} q,bytes sig)`;
 const bookAbi = parseAbi([
-  'function placeBuy(uint256 pairId, uint256 qty, uint256 priceNum, uint256 priceDen, uint64 expiry) returns (uint256)',
-  'function placeSell(uint256 pairId, uint256 qty, uint256 priceNum, uint256 priceDen, uint64 expiry) returns (uint256)',
+  `function placeOrder((uint256 pairId,uint8 side,uint256 qty,uint256 priceNum,uint256 priceDen,uint64 expiry,uint256 deadline,uint256 minTakeOut) pp,${REF_T}[] takeFirst) returns (uint256 id, uint256 filled)`,
+  `function take((uint256 pairId,bool takerBuys,uint256 maxBaseQty,uint256 limitNum,uint256 limitDen,uint256 minTakerOut,uint256 deadline,uint256 minBaseFill,uint256 maxPayIn) tp,${REF_T}[] refs) returns (uint256)`,
   'function cancelOrder(uint256 id)',
-  'function amendOrder(uint256 id, uint256 newPriceNum, uint256 newPriceDen, uint256 newQty)',
-  'function getOrder(uint256 id) view returns ((uint256 id, address owner, uint256 pairId, uint8 side, uint256 priceNum, uint256 priceDen, uint256 originalBaseQty, uint256 remainingBaseQty, uint256 lockedQuote, uint64 createdSeq, uint64 expiry, uint16 feeBps, uint16 makerFeeBps, uint16 buyTaxBps, uint16 sellTaxBps, address taxRecipient, uint8 status, uint256 firstSeq))',
+  'function amendOrder(uint256 id, uint256 newPriceNum, uint256 newPriceDen, uint256 newQty, uint256 deadline)',
+  'function getOrder(uint256 id) view returns ((uint256 id, address owner, uint256 pairId, uint8 side, uint256 priceNum, uint256 priceDen, uint256 originalBaseQty, uint256 remainingBaseQty, uint256 lockedQuote, uint64 createdSeq, uint64 expiry, uint16 feeBps, uint16 makerFeeBps, uint16 buyTaxBps, uint16 sellTaxBps, address taxRecipient, uint8 status))',
   'function orderCount() view returns (uint256)',
+  'function requiredQuoteLock(uint256 baseQty, uint256 priceNum, uint256 priceDen, uint16 feeBps, uint16 buyTaxBps) pure returns (uint256)',
 ]);
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+const EMPTY_QUOTE = { maker: ZERO_ADDR, pairId: 0n, side: 0, priceNum: 0n, priceDen: 0n, baseQty: 0n, expiry: 0n, nonce: 0n, salt: 0n, postOnly: false };
 const erc20Abi = parseAbi([
   'function balanceOf(address) view returns (uint256)',
   'function allowance(address,address) view returns (uint256)',
@@ -42,20 +50,17 @@ const erc20Abi = parseAbi([
   'function decimals() view returns (uint8)',
 ]);
 
-const routerAbi = parseAbi([
-  'function takeMixed((uint256 pairId, bool takerBuys, uint256 limitNum, uint256 limitDen, uint256 deadline, uint256 maxOnchainBase, uint256[] onchainMakerIds, uint256 maxSignedBase, (address maker,uint256 pairId,uint8 side,uint256 priceNum,uint256 priceDen,uint256 baseQty,uint64 expiry,uint256 nonce,uint256 salt)[] quotes, bytes[] signatures, uint256 maxTotalBase, uint256 minTakerOut) pr) returns (uint256, uint256)',
-]);
-
 const vaultAbi = parseAbi([
   'function deposit(uint256 pairId, address token, uint256 amount)',
   'function deposit2(uint256 pairId, address tokenA, uint256 amtA, address tokenB, uint256 amtB)',
   'function availableOf(address mm, uint256 pairId, address token) view returns (uint256)',
-  'function requestWithdraw(uint256 pairId, address token, uint256 amount)',
-  'function executeWithdraw(uint256 pairId, address token)',
-  'function cancelWithdraw(uint256 pairId, address token)',
-  'function pendingWithdraw(address mm, uint256 pairId, address token) view returns (uint256)',
-  'function unlockAt(address mm, uint256 pairId, address token) view returns (uint256)',
-  'function withdrawDelay() view returns (uint64)',
+  'function withdraw(uint256 pairId, address token, uint256 amount)',
+  'function withdraw2(uint256 pairId, address tokenA, uint256 amtA, address tokenB, uint256 amtB)',
+]);
+
+const quotingPauseAbi = parseAbi([
+  'function quotingPaused(address maker) view returns (bool)',
+  'function setQuotingPaused(address maker, bool paused)',
 ]);
 
 const settlerCancelAbi = parseAbi([
@@ -65,6 +70,8 @@ const settlerCancelAbi = parseAbi([
 
 const settlerAgentAbi = parseAbi([
   'function setAgent(address agent, uint64 expiry)',
+  'function setHost(address host, uint64 expiry)',
+  'function makerHost(address) view returns (address host, uint64 expiry)',
   'function isAuthorizedAgent(address maker, address agent) view returns (bool)',
   'function agentExpiry(address, address) view returns (uint64)',
 ]);
@@ -77,6 +84,52 @@ const settlerBandAbi = parseAbi([
   'function setPriceBand(uint256 pairId, uint256 minNum, uint256 minDen, uint256 maxNum, uint256 maxDen)',
   'function makerBand(address, uint256) view returns (uint256 minNum, uint256 minDen, uint256 maxNum, uint256 maxDen, bool set)',
 ]);
+
+const settlerCapAbi = parseAbi([
+  'function setAgentCap(uint256 pairId, uint128 maxSellBase, uint128 maxBuyQuote, uint32 window)',
+  'function agentCap(address, uint256) view returns (uint128 maxSellBase, uint128 maxBuyQuote, uint128 usedSellBase, uint128 usedBuyQuote, uint32 window, uint64 windowStart)',
+]);
+
+let POOL_CAP_ENABLED = false;
+let POOL_BAND_ON_LIST = false;
+let POOL_CAP_BPS = 500n;
+let POOL_CAP_WINDOW = 900;
+let MARKET_SLIP_BPS = 100;
+let TX_DEADLINE_SEC = 600;
+let POOL_MIN_QUOTE = 0.001;
+
+async function loadWebParams() {
+  try {
+    const p = await fetch(api('/params'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {}));
+
+    const num = (v, d, lo = 0, hi = Infinity, key = '') => {
+      if (v === undefined || v === null) return d;
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0 && n >= lo && n <= hi) return n;
+      console.error('[params] 参数超出允许范围，已用默认值：', key, v);
+      return d;
+    };
+    if (typeof p.poolCapEnabled === 'boolean') POOL_CAP_ENABLED = p.poolCapEnabled;
+    if (typeof p.poolBandOnList === 'boolean') POOL_BAND_ON_LIST = p.poolBandOnList;
+    POOL_CAP_BPS = BigInt(Math.floor(num(p.poolCapBps, Number(POOL_CAP_BPS), 1, 10000, 'poolCapBps')));
+    POOL_CAP_WINDOW = Math.floor(num(p.poolCapWindowSec, POOL_CAP_WINDOW, 60, 2592000, 'poolCapWindowSec'));
+    POOL_BAND_FACTOR = num(p.poolBandFactor, POOL_BAND_FACTOR, 1.1, 1000, 'poolBandFactor');
+    if (Number.isInteger(Number(p.agentTtlDays)) && Number(p.agentTtlDays) >= 0 && Number(p.agentTtlDays) <= 3650) AGENT_TTL_DAYS = Number(p.agentTtlDays);
+    else if (p.agentTtlDays !== undefined) console.error('[params] 参数超出允许范围，已用默认值：', 'agentTtlDays', p.agentTtlDays);
+    MARKET_SLIP_BPS = num(p.marketSlipBps, MARKET_SLIP_BPS, 1, 5000, 'marketSlipBps');
+    TX_DEADLINE_SEC = Math.floor(num(p.txDeadlineSec, TX_DEADLINE_SEC, 60, 3600, 'txDeadlineSec'));
+    POOL_MIN_QUOTE = num(p.poolMinQuoteNotional, POOL_MIN_QUOTE, 0.001, 1000, 'poolMinQuoteNotional');
+    const sd = num(p.swapDefaultSlipBps, 0, 1, 5000, 'swapDefaultSlipBps');
+    if (sd) {
+      swapSlipBps = sd;
+      for (const b of document.querySelectorAll('#swapSlip button')) b.classList.toggle('on', Number(b.dataset.slip) === sd);
+    }
+  } catch {}
+}
+
+async function agentCapWindow(pairId) {
+  try { const c = await pub.readContract({ address: CONFIG.settler, abi: settlerCapAbi, functionName: 'agentCap', args: [account, BigInt(pairId)] }); return Number(c[4]); } catch { return 0; }
+}
 
 const listingCreateAbi = parseAbi([
   'function createPair(address base, uint256 tickNum, uint256 tickDen, uint256 minBaseQty, uint256 minNotional, uint64 openTime) payable returns (uint256)',
@@ -119,10 +172,15 @@ function txErrMsg(e, fallback) {
   if (/user rejected|user denied|rejected the request|4001|denied transaction/.test(hay)) return t('pool.userRejected');
   if (hay.includes('0x3482428a') || hay.includes('nothingfilled')) return t('order.noFill');
   if (hay.includes('0xbb2875c3') || hay.includes('insufficientoutput')) return t('order.slippage');
+  if (hay.includes('0xbd750b82') || hay.includes('excessiveinput')) return t('order.slippage');
   return fallback || t('pool.opFail');
 }
 
 function mmxErrMsg(status, j) {
+  if (j && j.code === 'HOST_NOT_AUTHORIZED') return t('mmx.errHostAuth');
+  if (j && j.code === 'HOST_SIGNER_NOT_REGISTERED') return t('mmx.errHostDown');
+  if (j && j.code === 'CAP_REQUIRED') return t('mmx.errCapRequired');
+  if (j && j.code === 'BAND_REQUIRED') return t('mmx.errBandRequired');
   if (lang === 'zh' && j && typeof j.error === 'string' && /[\u4e00-\u9fa5]/.test(j.error)) return j.error;
   if (status === 403) return t('mmx.errBanned');
   if (status === 429) return t('mmx.errLimit');
@@ -149,7 +207,7 @@ async function sendContractTx({ address, abi, functionName, args, account: from,
 const I18N = {
   zh: {
     'nav.trade': '交易', 'nav.markets': '行情', 'nav.home': '首页', 'title.home': '非托管现货订单簿',
-    'nav.account': '账户', 'nav.poolList': '添加流动性 · 上币', 'nav.apiDocs': 'API 文档', 'nav.mmKey': '做市商 · API Key',
+    'nav.account': '账户', 'nav.poolList': '项目方中心 · 上币做市', 'nav.apiDocs': 'API 文档', 'nav.mmKey': '做市商 · API Key',
     'chart.toggle': 'K线', 'acct.greenUpS': '绿涨', 'acct.redUpS': '红涨',
     'wallet.viewAccount': '查看我的资产', 'wallet.notConnected': '未连接钱包',
     'acct.guestTitle': '你的资产，始终在你自己的钱包里',
@@ -166,28 +224,28 @@ const I18N = {
     'home.eyebrow': '为什么选 SORDEX', 'home.whyTitle': '无许可交易，不交出资产托管',
     'mkt.sub': '现货交易对，统一以 USDT 计价', 'mkt.dimFav': '自选', 'mkt.favEmpty': '还没有自选。在币种详情页点名称旁的星标即可加入自选。',
     'mkt.favAdd': '已加入自选', 'mkt.favDel': '已取消自选',
-    'pp.title': '选择交易对', 'order.summary': '订单摘要', 'order.lPrice': '价格', 'order.lQty': '数量', 'order.lTotal': '成交额',
+    'pp.title': '选择交易对', 'order.summary': '订单摘要', 'order.moreDetails': '更多明细', 'order.lessDetails': '收起明细', 'order.lPrice': '价格', 'order.lQty': '数量', 'order.lTotal': '成交额',
     't.vol24s': '24h量', 'book.lockedTag': '链上锁仓单', 'order.avbl': '可用', 'mkt.tapHint': '点一行切换交易对',
     'tab.assets': '资产', 'tab.lockNote': '挂单资产锁在合约里，成交或撤单前不会动',
-    'pa.wallet': '钱包可用', 'pa.locked': '挂单锁定', 'pa.vault': '做市金库', 'pa.needWallet': '连接钱包后查看本交易对的资产。',
+    'pa.wallet': '钱包可用', 'pa.locked': '挂单锁定', 'pa.vault': '待提回', 'pa.needWallet': '连接钱包后查看本交易对的资产。',
     'ord.reprice': '改价', 'ord.cancel': '撤单', 'ord.repriceTitle': '修改委托', 'ord.newPrice': '新价格', 'ord.newQty': '数量（只能减少）',
-    'ord.confirm': '确认修改', 'ord.amended': '委托已修改', 'ord.badQty': '数量需要大于 0，且不能超过剩余数量 {n}。', 'ord.samePx': '价格和数量都没有变化。',
-    'ord.time': '时间', 'ord.remain': '剩余', 'ord.partial': '部分成交',
+    'ord.confirm': '确认修改', 'ord.amended': '委托已修改', 'ord.badQty': '数量需要大于 0，且不能超过剩余数量 {n}。', 'ord.samePx': '价格和数量都没有变化。', 'ord.amendCrossAsk': '新价格已经能和盘口上的对手单（{p}）直接成交了。改价不会先按盘口价成交，会按你的新价格成交，拿不到更好的价格。建议撤掉这一单再按新价格重新下单。仍要直接改价吗？', 'order.crossNoPlanAsk': '这笔限价单本来可以马上按盘口价成交，但盘口刚刚更新，这次没拿到可成交的对手单。继续的话会按你的限价直接挂单，可能按你的限价成交、拿不到更好的价格。要继续吗？', 'order.crossNoPlan': '已取消。盘口刚更新，请稍后再试。', 'book.srcBoth': '用户挂单 + 做市商报价', 'book.srcMm': '做市商报价', 'ord.wouldCross': '新价格已经能和盘口上的对手单直接成交了。改价不会先按盘口价成交，可能吃亏。请先撤掉这一单，再按新价格重新下单，系统会自动先按盘口的更优价格成交。',
+    'ord.time': '时间', 'ord.remain': '剩余', 'ord.partial': '部分成交', 'ord.partialRefunded': '部分成交，剩余已退回', 'st.expiredOpen': '已到期，撤单取回',
     'swap.recent': '最近快捷交易', 'swap.route': '成交路径', 'swap.routeVal': '吃 {n} 档 · {src}', 'swap.srcMm': '做市商报价', 'swap.srcBook': '链上挂单', 'swap.srcBoth': '做市商报价 + 链上挂单',
     'acct.value': '资产估值 (USDT)', 'acct.today': '今日盈亏', 'acct.total': '累计盈亏',
     'acct.sTotal': '总收益', 'acct.sTrading': '交易', 'acct.sMm': '做市', 'acct.all': '全部',
-    'acct.pnlNote': '按你在 SORDEX 的成交和做市记录计算，不含钱包外的转入转出。交易收益按平均成本法，做市收益 = 金库现值 − 净投入。',
+    'acct.pnlNote': '按你在 SORDEX 的成交和做市记录计算，不含钱包外的转入转出。交易收益按平均成本法，做市收益 = 做市资金现值 − 净投入。',
     'acct.pnlEmpty': '还没有交易或做市记录，第一笔成交后这里会出现收益曲线。', 'acct.pnlSyncing': '正在同步做市记录，做市收益稍后更新。',
     'acct.tAssets': '资产', 'acct.tTrades': '成交', 'acct.tLiq': '流动性',
     'acct.colToken': '币种', 'acct.colTotal': '合计', 'acct.colValue': '估值',
     'acct.noOrders': '没有进行中的委托。', 'acct.noTrades': '还没有成交记录。', 'acct.noLiq': '还没有做市中的交易对。',
-    'acct.roleTaker': '吃单', 'acct.roleMaker': '挂单', 'acct.roleMm': '做市', 'acct.vaultAvail': '金库可用', 'acct.vaultPending': '待提取',
+    'acct.roleTaker': '吃单', 'acct.roleMaker': '挂单', 'acct.roleMm': '做市', 'acct.vaultAvail': '以前存入、可提回', 'acct.vaultPending': '待提取',
     'acct.manage': '管理', 'acct.trade': '交易', 'acct.loading': '加载中…',
     'foot.product': '产品', 'foot.dev': '开发者', 'foot.reclaim': '历史合约资产取回', 'foot.terms': '计价币 USDT · 挂单 0.10% · 吃单 0.30%',
     'nf.title': '页面不存在', 'nf.desc': '你访问的页面不存在，可能是链接写错了，或者页面已经下线。', 'nf.home': '返回首页',
     'foot.api': 'API 文档', 'foot.mm': '成为做市商',
     'swap.balShort': '钱包里的 {sym} 不够，当前余额 {n}（买入还需加 {fee}% 手续费）。请减少金额。', 'swap.balShortSell': '钱包里的 {sym} 不够，当前余额 {n}。请减少数量。',
-    'nav.list': '上币', 'nav.mm': '做市', 'nav.pool': '流动性', 'nav.mmpro': '做市商', 'nav.referral': '返佣', 'nav.api': 'API', 'nav.swap': '快捷交易', 'nav.lang': '语言',
+    'nav.list': '上币', 'nav.mm': '做市', 'nav.pool': '上币做市', 'nav.mmpro': '做市商', 'nav.futures': '合约', 'nav.launchpad': '发射台', 'soon.toast': '敬请期待，功能正在开发中', 'nav.referral': '返佣', 'nav.api': 'API', 'nav.swap': '快捷交易', 'nav.lang': '语言',
     'mmx.heroTitle': '成为 SORDEX 做市商', 'mmx.heroSub': '非托管、零审核、即时开通。用自己的资金地址签名领取 API Key，自建策略对接订单簿。',
     'mmx.f1t': '非托管', 'mmx.f1d': '资金始终锁在你自己的做市金库或钱包授权额度内，平台零提现权，撤回随时。',
     'mmx.f2t': 'maker 费率 0', 'mmx.f2d': '认证做市商挂单免协议费，只有吃单按普通费率。盘口越好，激励越高。',
@@ -217,17 +275,23 @@ const I18N = {
     'pool.addTitle': '添加流动性', 'pool.quoteFixed': '计价币 USDT',
     'pool.tabAdd': '添加流动性', 'pool.tabMine': '我的流动性', 'pool.curToken': '代币',
     'pool.youPayBase': '投入代币', 'pool.youPayQuote': '投入 USDT', 'pool.bal': '余额 {n}', 'ui.max': '最大',
-    'pool.addIntro': '填入代币合约地址，投入代币和等值 USDT，平台按公开规则自动把盘口铺好并长期维持。两边金额的比值就是开盘价；已上线的币则按当前盘口价自动配比。资金锁在做市金库，成交原子交割，平台不托管。',
-    'pool.token': '代币合约地址', 'pool.detect': '识别', 'pool.tokenPh': '0x… 代币合约地址', 'pool.namePh': '名称',
+    'pool.addIntro': '填入代币合约地址，投入代币和等值 USDT，平台按公开规则自动把盘口铺好并长期维持。两边金额的比值就是开盘价；已上线的币则按当前盘口价自动配比。资金锁在你自己名下的做市金库，成交原子交割；平台托管方只能按规则替你挂单，转不走资金。',
+    'pool.pmAuto': 'Pancake 价', 'pool.pmCustom': '自定义价格', 'pool.pmRatio': '按投入比例', 'pool.customPh': '输入你想要的价格', 'pool.refSrc': '已读取 PancakeSwap 上的价格：{p} USDT（池内约 {d} USDT），另一边数量会按这个价格自动配比。', 'pool.noRef': '没有找到可信的 PancakeSwap 价格。你可以按两边投入的比例定价，也可以自己输入一个价格。', 'pool.bookRef': '这个币在 SorDex 上已有盘口价，价格已锁定。PancakeSwap 参考价：{p} USDT。', 'pool.devWarn': '你设的价格与 PancakeSwap 价相差约 {p}%，价差过大容易被套利，请再确认一下。', 'pool.devConfirm': '你设的价格与 PancakeSwap 价相差约 {p}%。价差过大会被套利者低买高卖，让你的资金受损。确定要继续吗？', 'wrap.short': '你的 BNB 不够，需要保留一小部分 BNB 用来付网络手续费，请先充值 BNB。', 'wrap.wrapping': '正在把 BNB 换成交易用的 WBNB，请在钱包里确认…', 'wrap.unwrap': '换回 BNB', 'wrap.unwrapping': '正在换回 BNB…', 'wrap.unwrapFail': '换回 BNB 没有成功，请稍后再试。', 'pool.myTokens': '我的代币', 'pool.myTokensLoading': '正在读取你钱包里的代币…', 'pool.myTokensEmpty': '没有在你的钱包里找到可选的代币，可以直接粘贴合约地址。', 'pool.myTokensNeedWallet': '请先连接钱包，再选择钱包里的代币。', 'pool.myTokensFail': '暂时读不到钱包里的代币，请稍后再试，或直接粘贴合约地址。', 'pool.token': '代币合约地址', 'pool.detect': '识别', 'pool.tokenPh': '0x… 代币合约地址', 'pool.namePh': '名称',
     'pool.name': '名称', 'pool.symbol': '符号', 'pool.decimals': '精度', 'pool.quote': '计价币', 'pool.logo': 'Logo 链接',
     'pool.detecting': '正在识别币种…', 'pool.badAddr': '请填写有效的 BSC（BNB 智能链）代币合约地址。',
     'pool.modeCreate': '这是新币，你填入的代币与 USDT 数量的比值将作为开盘价。',
     'pool.modeAdd': '这个币已经上线，将按当前盘口价为它追加流动性。',
     'pool.tagNew': '新币上币', 'pool.tagAdd': '追加流动性', 'pool.tagResume': '待完成上币',
     'pool.priceInput': '上币价格（1 代币 = ? USDT）', 'pool.priceConfirm': '我已核对这个价格。托管做市会按它挂单，价格错了会被人低价买走。',
-    'pool.refBook': '盘口参考价 {p}', 'pool.refTrade': '最近成交价 {p}', 'pool.refSep': '；', 'pool.refNone': '这个币暂时没有可参考的盘口价和成交价，请按你掌握的真实价格填写。',
+    'pool.refPancake': 'PancakeSwap 价 {p}', 'pool.refBook': '盘口参考价 {p}', 'pool.refTrade': '最近成交价 {p}', 'pool.refSep': '；', 'pool.refNone': '这个币暂时没有可参考的盘口价和成交价，请按你掌握的真实价格填写。',
     'pool.priceFar': '你填的价格和参考价相差超过 20%，请再核对一遍。盘口里也可能有人故意挂了偏离的单子，请以你掌握的真实价格为准。',
     'pool.priceNeed': '请先填写上币价格。', 'pool.priceConfirmNeed': '请先核对上币价格，并勾选下方的确认框。',
+    'pool.subPriceTitle': '确认托管做市价格', 'pool.subPriceIntro': '这个交易对的上币还没走完。托管做市会按你确认的价格双边挂单。默认值取自你金库里两种币的存量比值，盘口价只作参考，盘口上可能有人故意挂了偏离的单子。', 'pool.subPriceOk': '确认价格，继续', 'pool.refVault': '金库存量比值 {p}',
+    'pool.hostDiscTitle': '授权平台托管做市', 'pool.hostDiscIntro': '这一步授权平台托管方替你在盘口挂单。签名前请确认授权范围：', 'pool.hostDiscHost': '托管方地址', 'pool.hostDiscScope': '生效范围', 'pool.hostDiscScopeAll': '这个钱包地址名下的全部交易对',
+    'pool.hostDiscTtl': '有效期', 'pool.hostDiscForever': '长期有效，直到你撤销', 'pool.hostDiscDays': '{d} 天', 'pool.hostDiscCap': '动用额度', 'pool.hostDiscCapOn': '每 {w} 分钟最多动用授权额度的 {p}%', 'pool.hostDiscCapOff': '按你给每个交易对设的预算和授权额度挂单',
+    'pool.hostDiscBand': '价格范围', 'pool.hostDiscBandOn': '上币价的 1/{f} 到 {f} 倍', 'pool.hostDiscBandOff': '不限制价格',
+    'pool.hostDiscNote': '托管方只能按报价规则替你挂单，转不走你的资金。你可以随时在"我的流动性"里暂停报价、重设价格范围或撤销授权。', 'pool.hostDiscCheck': '我已了解上面的授权范围', 'pool.hostDiscNeed': '请先勾选确认框。', 'pool.hostDiscOk': '继续签名', 'pool.hostDiscCancel': '取消',
+    'pool.doneNoHost': '资金已注入，但托管做市暂时不可用，盘口还没有铺好。请稍后回到本页点"完成上币"。', 'mmx.errCapRequired': '平台要求先设置托管额度才能开启托管做市，请联系平台或稍后再试。', 'mmx.errBandRequired': '你是直接授权代理做市的，需要先为这个交易对设置价格带，代理签的报价才能成交。请先在做市商页设置价格带。', 'pool.setupCanceled': '已取消，没有发出任何交易。',
     'pool.rebandTitle': '确认价带中心价', 'pool.rebandIntro': '价带会设为这个价格的 1/{f} 到 {f} 倍，托管做市只会在这个范围内挂单。请按真实价格确认，不要直接照搬盘口价。', 'pool.rebandConfirm': '确认并重设价带', 'pool.rebandCancel': '取消',
     'pool.price': '中间价（1 代币 = ? USDT）', 'pool.createFee': '建对费（防止抢注，付给平台）',
     'pool.createFeeShort': '新币上币需要支付 {fee} BNB 建对费，另外还要少量 BNB 付网络手续费。你钱包里的 BNB 不够，请先充值。', 'pool.vaultBase': '池内代币可用', 'pool.vaultQuote': '池内 USDT 可用',
@@ -247,19 +311,40 @@ const I18N = {
     'pool.stDepositing': '正在注入做市资金，请在钱包中确认…', 'pool.stDeposited': '资金已注入金库',
     'pool.stAuthorizing': '正在授权平台做市代理，请在钱包中确认…',
     'pool.stBanding': '正在设置做市价格带，请在钱包中确认…',
-    'pool.stSigning': '请在钱包里接连确认各步（会连续弹出，逐个签名）…', 'pool.stConfirming': '已提交，等待各笔上链确认…',
+    'pool.stSigning': '钱包会依次自动弹出每一步，请逐一确认…', 'pool.stConfirming': '已提交，等待各笔上链确认…',
     'pool.bandFail': '做市价格带没能设置成功，上币尚未完成。资金已在金库里，请稍后在「我的流动性」里重试。',
     'pool.stSubscribing': '正在启动自动做市…', 'pool.done': '已完成，盘口即将铺好并长期维持。',
     'pool.stIndexing': '正在登记上币信息…', 'pool.subFail': '自动做市没能启动，上币尚未完成。资金已在金库里，请稍后在「我的流动性」里重试。', 'pool.metaFail': '上币信息登记失败，请稍后重试。', 'err.noWallet': '没有检测到浏览器钱包，请先安装钱包插件。', 'err.wrongNet': '请在钱包里切换到正确的网络。', 'err.connectFail': '钱包连接没有成功，请稍后再试。',
+    'wallet.getIt': '前往官网下载', 'wallet.openingSite': '还没检测到 {n}，已为你打开官网，安装后刷新本页即可连接。', 'wallet.pickTitle': '选择钱包', 'wallet.pickHint': '连接即表示你同意使用该钱包签名交易。SorDex 不会保管你的私钥。', 'wallet.detected': '已检测到', 'wallet.injected': '浏览器钱包', 'wallet.scanQr': '手机扫码', 'wallet.switch': '切换钱包', 'wallet.wcOpening': '正在打开 WalletConnect…',
+    'err.walletMissing': '没有检测到这个钱包，请先安装后再试。', 'err.walletRejected': '你在钱包里取消了连接，点“连接钱包”可以重新发起。', 'err.wcLib': '钱包连接组件还没加载好，请刷新页面后再试。', 'err.wcTimeout': '网络有点慢，连接超时了，请稍后再试。',
     'wallet.disconnected': '已断开钱包连接', 'book.clickFill': '点击填入价格', 'chart.source': '数据来源：链上成交', 'chart.candles': '根',
     'tax.buy': '买', 'tax.sell': '卖', 'order.noBookForMarket': '当前盘口没有报价，无法按市价成交，请改用限价单。', 'order.noCrossable': '当前盘口没有可成交的对手单。',
     'punct.comma': '，', 'ref.bindOk': '绑定成功', 'ref.claimOk': '领取成功', 'order.sizeUnit': '数量', 'order.failGeneric': '交易没有成功，请稍后再试。',
     'pool.detectFail': '暂时无法识别这个代币，请检查地址后再试。',
-    'mmx.errBanned': '该做市地址已被平台停用，请联系平台处理。', 'mmx.errLimit': '领取次数已达上限，请稍后再试或联系平台。', 'mmx.errSig': '签名没有通过，请重新签名。', 'mmx.errBadInput': '填写的信息有误，请检查后再提交。', 'pool.metaNotCreator': '只有创建这个交易对的钱包才能登记名称和图标。', 'pool.metaSkip': '名称和图标暂未登记，不影响做市，之后可以联系平台补登。',
+    'mmx.errBanned': '该做市地址已被平台停用，请联系平台处理。', 'mmx.errHostAuth': '还没有授权平台托管做市，请先完成"授权平台托管做市"这一步。', 'mmx.errHostDown': '平台托管服务正在维护，暂时无法开启托管做市，请稍后再试。', 'mmx.errLimit': '领取次数已达上限，请稍后再试或联系平台。', 'mmx.errSig': '签名没有通过，请重新签名。', 'mmx.errBadInput': '填写的信息有误，请检查后再提交。', 'pool.metaNotCreator': '只有创建这个交易对的钱包才能登记名称和图标。', 'pool.metaSkip': '名称和图标暂未登记，不影响做市，之后可以联系平台补登。',
     'ob.title': '上币进度', 'ob.needSign': '还需在钱包确认 {n} 次',
-    'ob.stepCreate': '创建交易对', 'ob.stepIndex': '登记名称和图标（链下保存，无需签名）', 'ob.stepApproveBase': '授权代币', 'ob.stepApproveQuote': '授权 USDT', 'ob.stepDeposit': '注入做市资金', 'ob.stepAgent': '授权做市代理', 'ob.stepBand': '设置价格带', 'ob.stepSubscribe': '启动自动做市',
+    'ob.stepCreate': '创建交易对', 'ob.stepIndex': '等待交易对上线',
+    'info.section': '币种资料', 'info.edit': '编辑资料', 'info.editLink': '编辑币种资料', 'info.back': '币种详情', 'info.title': '币种资料',
+    'info.newBanner': '上币已完成。现在可以补充币种资料，填写的内容会显示在币种详情页。也可以先跳过，之后随时回来填写。',
+    'info.hint': '只有创建这个交易对的钱包可以修改。保存时会请你在钱包里签名，不花 gas。留空的项不会显示。',
+    'info.name': '显示名称', 'info.namePh': '例如 Token Finance', 'info.logo': 'Logo 链接', 'info.desc': '项目简介',
+    'info.descPh': '介绍项目做什么、代币用途、团队与路线图', 'info.website': '官网', 'info.twitter': 'X（Twitter）', 'info.telegram': 'Telegram',
+    'info.discord': 'Discord', 'info.whitepaper': '白皮书', 'info.email': '联系邮箱', 'info.emailPh': '不公开，只有平台能看到，方便联系项目方',
+    'info.xPh': 'https://x.com/… 或 @用户名', 'info.tgPh': 'https://t.me/… 或 @用户名',
+    'info.emailKept': '已经填过邮箱。留空表示不修改。', 'info.save': '保存', 'info.later': '稍后再填',
+    'info.logoUpload': '上传图片', 'info.logoUploading': '正在处理图片…', 'info.logoTip': '上传后会自动裁成正方形并缩放到 256x256，也可以直接填图片链接。', 'info.logoBadType': '只支持 PNG、JPG、WebP 图片，请重新选择。', 'info.logoTooBig': '图片太大了，请选择 5MB 以内的图片。', 'info.logoUploadFail': '图片上传没有成功，请换一张图片或稍后再试。', 'info.autoFilled': '名称和 Logo 已根据链上信息和公开代币库自动填入，请确认无误后再保存。', 'info.signing': '请在钱包里签名…', 'info.saving': '正在保存…', 'info.saved': '币种资料已更新',
+    'info.empty': '项目方还没有填写币种资料。',
+    'info.needWallet': '请先连接创建这个交易对的钱包，连接后才能修改。',
+    'info.platformListed': '这个交易对由平台直接上架，资料由平台维护。如需修改，请联系平台。',
+    'info.notCreator': '当前钱包不是这个交易对的创建钱包（创建钱包 {a}），只能查看。请切换到创建钱包后再修改。',
+    'info.notCreatorShort': '只有创建这个交易对的钱包才能修改资料，请切换到创建钱包后再试。',
+    'info.sigAgain': '签名已经失效，请再点一次保存重新签名。', 'info.tooFast': '操作太频繁，请稍等一分钟再试。',
+    'info.badField': '有一项填写的格式不对，请检查后再保存。', 'info.saveFail': '保存没有成功，请稍后再试。', 'info.rejected': '你在钱包里取消了签名，资料没有保存。',
+    'info.bad.logo': 'Logo 要填 https 开头的图片链接。', 'info.bad.website': '官网要填 https 开头的链接。', 'info.bad.whitepaper': '白皮书要填 https 开头的链接。',
+    'info.bad.twitter': 'X（Twitter）要填 x.com 链接或 @用户名。', 'info.bad.contactTg': 'Telegram 要填 t.me 链接或 @用户名。',
+    'info.bad.discord': 'Discord 要填 discord.gg 开头的邀请链接。', 'info.bad.contactEmail': '邮箱格式不对，请检查一下。', 'info.bad.description': '项目简介不能超过 2000 字。', 'ob.stepApproveBase': '授权代币', 'ob.stepApproveQuote': '授权 USDT', 'ob.stepDeposit': '注入做市资金', 'ob.stepAgent': '授权平台托管做市', 'ob.stepBand': '设置价格带', 'ob.stepCap': '设置托管额度', 'ob.stepSubscribe': '启动自动做市',
     'ob.pending': '待处理', 'ob.doing': '进行中', 'ob.done': '完成', 'ob.skip': '已就绪', 'ob.signBtn': '签名下一步',
-    'ob.signHint': '每一步会弹出钱包，请逐一确认，中途别关页面。',
+    'ob.signHint': '每一步会自动弹出钱包，请逐一确认，中途别关页面。某一步没完成时，点按钮可以手动继续。', 'ob.autoWait': '正在等待钱包确认（{i}/{n}）· {s}…', 'ob.retryBtn': '继续签名（{i}/{n}）· {s}', 'ob.stuckBtn': '钱包没有弹出？重新发起（{i}/{n}）· {s}', 'ob.stuckHint': '钱包好像没有弹出确认窗口。可以先打开钱包看看有没有待确认的请求；如果有这一步的旧请求，请先拒绝它，再点下面的按钮重新发起，避免重复提交。', 'ob.stoppedRejected': '你在钱包里取消了这一步，点下面的按钮可以继续。', 'ob.stoppedError': '这一步没有成功发出，请检查钱包后点下面的按钮继续。',
     'ob.resumeTitle': '上次上币未完成', 'ob.resumeDesc': '你上次 {sym} 的上币没走完。已充入金库的资金是安全的，可以接续完成，或取消本次（资金仍在金库，可随时在「我的流动性」里提取）。', 'ob.resume': '接续完成', 'ob.cancel': '取消本次',
     'pool.exists': '这个代币已经上线了，已切换为「追加流动性」。',
     'pool.mineTitle': '我的做市', 'pool.mineSrc': '资金锁在做市金库',
@@ -269,17 +354,17 @@ const I18N = {
     'pool.cardBase': '代币库存', 'pool.cardQuote': 'USDT 库存', 'pool.cardPending': '待提现', 'pool.reqAt': '申请', 'pool.unlockAt': '解锁', 'pool.leftMin': '还剩 {n} 分钟', 'pool.unlocked': '已解锁，可以执行提现',
     'pool.cardAvail': '可用',
     'pool.removeLabel': '撤资比例', 'pool.removeBtn': '撤资',
-    'pool.removeAmt': '将赎回 {n} {sym}', 'pool.removeAmtPair': '将按比例取出：{list}', 'pool.removeConfirm': '确认赎回',
+    'pool.removeAmt': '将赎回 {n} {sym}', 'pool.removeAmtPair': '将按比例取出：{list}', 'pool.removeConfirm': '确认取出',
     'pool.execBtn': '执行提现', 'pool.cancelBtn': '取消提现',
-    'pool.hostTitle': '托管做市', 'pool.hostAgent': '托管代理', 'pool.hostOn': '已授权，{d} 到期', 'pool.hostOff': '未授权（托管做市已停）', 'pool.hostExpired': '授权已过期（托管做市已停）',
-    'pool.hostBand': '价格保护带', 'pool.hostBandNone': '未设置，代理签的报价会被链上拒绝', 'pool.hostBandRange': '{lo} ~ {hi} USDT',
+    'pool.hostTitle': '托管做市', 'pool.hostAgent': '平台托管授权', 'pool.hostOn': '已授权，{d} 到期', 'pool.hostOnForever': '已授权，长期有效', 'pool.hostOff': '未授权（托管做市已停）', 'pool.hostExpired': '授权已过期（托管做市已停）',
+    'pool.hostBand': '价格保护带', 'pool.hostBandNone': '未设置（不限价格）', 'pool.hostBandRange': '{lo} ~ {hi} USDT',
     'pool.hostBandOut': '当前价格 {p} 已超出保护带，托管做市会暂停，请按当前价重设。',
-    'pool.hostRebandBtn': '按当前价重设价带', 'pool.hostRevokeBtn': '撤销托管代理',
+    'pool.hostRebandBtn': '按当前价重设价带', 'pool.hostRevokeBtn': '撤销平台托管',
     'pool.hostRevokeAsk': '撤销后，平台将无法再替你挂单，已发出的报价也会立即作废。确定撤销吗？',
     'pool.hostNoMid': '这个交易对现在没有可参考的价格，暂时无法重设价带。', 'pool.hostBadPrice': '价格太小，无法换算成有效的价带，请联系平台处理。',
-    'pool.hostBusy': '请在钱包中确认…', 'pool.hostRebandOk': '价带已更新为当前价的 1/{f} ~ {f} 倍。', 'pool.hostRevokeOk': '已撤销托管代理，旧报价已全部作废。',
+    'pool.hostBusy': '请在钱包中确认…', 'pool.hostRebandOk': '价带已更新为当前价的 1/{f} ~ {f} 倍。', 'pool.hostRevokeOk': '已撤销平台托管，旧报价已全部作废。',
     'pool.hostFail': '操作没有成功，请稍后再试。',
-    'pool.removing': '正在发起撤资，请在钱包中确认…', 'pool.removed': '已发起撤资，资金进入提现锁定窗口。',
+    'pool.removing': '正在取出，请在钱包中确认…', 'pool.removed': '已取出，资金回到你的钱包。', 'pool.quoteState': '报价状态', 'pool.quoteLive': '正在报价', 'pool.quotePaused': '已暂停报价', 'pool.pauseHint': '暂停后，你在所有交易对上的报价立即停止成交，平台托管做市也会停。资金一直在你自己的钱包里，不受影响。', 'pool.resumeHint': '恢复后，平台托管做市会按你的设置自动重新挂单。暂停前签过的托管报价已全部作废，不会再成交。', 'pool.pauseBtn': '暂停报价', 'pool.resumeBtn': '恢复报价', 'pool.pauseAsk': '暂停后你在所有交易对上的报价都会立即停止成交。确定暂停吗？',
     'pool.execOk': '提现已到账。', 'pool.cancelOk': '已取消提现。',
     'pool.noPending': '当前没有待执行的提现。', 'pool.notUnlocked': '提现还在锁定窗口内，解锁时间：',
     'pool.advTitle': '我是专业做市商 / 想要自定义做市策略',
@@ -290,7 +375,7 @@ const I18N = {
     'pool.advFail': '提交失败，请稍后再试。',
     'pool.advTooMany': '提交太频繁了，请过一会儿再试。',
     'pool.detectFail': '识别币种失败，请检查代币合约地址是否正确，或稍后再试。',
-    'pool.addFail': '添加流动性没有成功，请稍后再试。',
+    'pool.addFail': '添加流动性没有成功，请稍后再试。', 'pool.needCustomPx': '你选了自定义价格，请先填写开盘价格。',
     'pool.txReverted': '「{step}」这一步在链上没有执行成功，资金没有损失。请再点一次「添加流动性并上币」，已完成的步骤会自动跳过，从这一步接着做。',
     'pool.rebandReverted': '重设价格带的交易在链上没有执行成功，请稍后再试。',
     'pool.opFail': '操作没有成功，请稍后再试。',
@@ -298,7 +383,8 @@ const I18N = {
     'swap.title': '快捷交易', 'swap.sub': '选币种与数量，按当前盘口市价成交',
     'swap.buy': '买入', 'swap.sell': '卖出', 'swap.youPay': '支付', 'swap.youGet': '预计获得',
     'swap.token': '币种', 'swap.slip': '滑点上限', 'swap.avgPrice': '均价', 'swap.impact': '价格影响',
-    'swap.minGet': '最少获得', 'swap.fee': '手续费', 'swap.btnBuy': '市价买入', 'swap.btnSell': '市价卖出',
+    'num.noNegative': '只能输入正数，负号已去掉。', 'num.noExp': '请直接输入数字，不支持 1e5 这种写法。', 'num.digitsOnly': '只能输入数字和小数点。', 'num.maxDec': '最多 {n} 位小数，多出的位数已去掉。', 'num.noDec': '这里只能输入整数。',
+    'err.decMismatch': '这个代币的精度信息和链上不一致，为了你的资金安全已停止操作，请刷新页面后再试或联系平台。', 'swap.minGet': '最少获得', 'swap.maxPay': '最多支付', 'swap.fee': '手续费', 'swap.btnBuy': '市价买入', 'swap.btnSell': '市价卖出',
     'swap.transferTax': '代币转账税', 'swap.taxUnknown': '该代币可能收取转账税，实际到账以钱包为准。',
     'swap.submitting': '提交中…', 'swap.done': '交易已提交，等待上链确认。',
     'swap.badAmount': '请输入有效的数量。', 'swap.selectToken': '请先选择要交易的币种。',
@@ -306,7 +392,7 @@ const I18N = {
     'swap.insufficient': '当前盘口深度不足，只能部分成交。',
     'swap.enterAmount': '输入数量后自动显示预估成交。', 'swap.flip': '切换买卖方向',
     'mkt.hint': '点任意一行看币种详情', 'mkt.depth': '盘口深度', 'mkt.open': '挂单数',
-    'mkt.chg': '24h涨跌', 'mkt.vol': '24h成交额', 'mkt.notOpen': '未开盘',
+    'mkt.chg': '24h涨跌', 'mkt.vol': '24h成交额', 'mkt.notOpen': '未开盘', 'dl.tag': '已下架', 'dl.hint': '这个交易对已下架，不能再交易。留在里面的资金和挂单可以随时取回、撤单。', 'dl.reason': '下架原因：', 'dl.vault': '做市资金', 'dl.withdraw': '全部取回到钱包', 'dl.orders': '未成交挂单', 'dl.cancel': '全部撤单', 'mkt.paused': '已暂停交易', 'tn.paused': '这个交易对已暂停交易：现在不能下单和成交，可以撤单，做市资金可以随时取回。', 'tn.hidden': '这个交易对流动性不足，已从行情列表隐藏。如果流动性一直没有恢复，将于 {d} 下架；下架后仍可撤单、取回资金。', 'tn.notice': '平台公告：',
     'mkt.dimVol': '成交额', 'mkt.dimGain': '涨幅榜', 'mkt.dimNew': '新币', 'mkt.dimAll': '全部',
     'mkt.topVol': '成交额榜', 'mkt.topGain': '涨幅榜', 'mkt.topNew': '新上线', 'mkt.pairsCount': '个交易对 · 计价 USDT',
     'home.title': '非托管现货订单簿 DEX', 'home.sub': '挂单即把资产锁进合约，成交一笔原子交割，资产直接回你钱包。平台没有充值提现，也无权动用你的资金。',
@@ -472,9 +558,9 @@ const I18N = {
     'order.selfTrade': '盘口上能成交的都是你自己的挂单或做市报价，不能和自己成交。请换一个钱包来吃单，或等其他用户/做市商的报价。',
     'order.slippage': '成交量比预期少很多（盘口在你确认的瞬间被别人吃掉了），为保护你，这笔已被取消，没有扣款。请刷新后重试。',
     'order.noFill': '这笔没有成交：对手报价可能刚被吃掉或已过期，请刷新后重试。',
-    'order.minQty': '低于最小下单量，至少需要', 'order.minNotional': '低于最小下单额，本单金额至少需要',
+    'order.tooSmall': '这笔限价单太小了：每笔至少 {n} {qs}，按这个价格至少要买卖 {b} {s}。请增加数量后再下单，或改用市价单。', 'order.minQty': '低于最小下单量，至少需要', 'order.minNotional': '低于最小下单额，本单金额至少需要',
     'order.restTooSmall': '能成交的部分已经成交。剩下的数量太小，没有挂到盘口上，挂单金额至少需要',
-    'order.approving': '正在授权该代币（仅首次需要）…',
+    'order.approving': '正在授权该代币（仅首次需要）…', 'order.stuckHint': '这笔交易等了很久还没有收到钱包的回复，按钮已恢复。如果你已经在钱包里确认，请稍后在“我的委托”或区块浏览器里核对，不要重复提交。',
     'order.approveSync': '授权已确认，正在等待网络同步…',
     'order.quotesMoved': '盘口报价刚刚更新，这一单按当前价格已经无法成交。请看一下最新盘口后再下单。',
     'tab.orders': '当前委托', 'tab.trades': '最近成交', 'tab.myTrades': '我的成交',
@@ -508,7 +594,7 @@ const I18N = {
   },
   en: {
     'nav.trade': 'Trade', 'nav.markets': 'Markets', 'nav.home': 'Home', 'title.home': 'Non-custodial spot order book',
-    'nav.account': 'Account', 'nav.poolList': 'Add liquidity · List a token', 'nav.apiDocs': 'API docs', 'nav.mmKey': 'Market maker · API key',
+    'nav.account': 'Account', 'nav.poolList': 'Project hub · List and market make', 'nav.apiDocs': 'API docs', 'nav.mmKey': 'Market maker · API key',
     'chart.toggle': 'Chart', 'acct.greenUpS': 'Green up', 'acct.redUpS': 'Red up',
     'wallet.viewAccount': 'View my assets', 'wallet.notConnected': 'Wallet not connected',
     'acct.guestTitle': 'Your assets always stay in your own wallet',
@@ -525,28 +611,28 @@ const I18N = {
     'home.eyebrow': 'Why SORDEX', 'home.whyTitle': 'Permissionless trading, without giving up custody',
     'mkt.sub': 'Spot pairs, always quoted in USDT', 'mkt.dimFav': 'Favorites', 'mkt.favEmpty': "No favorites yet. Tap the star next to a pair's name on its detail page to add it.",
     'mkt.favAdd': 'Added to favorites', 'mkt.favDel': 'Removed from favorites',
-    'pp.title': 'Select a pair', 'order.summary': 'Order summary', 'order.lPrice': 'Price', 'order.lQty': 'Size', 'order.lTotal': 'Total',
+    'pp.title': 'Select a pair', 'order.summary': 'Order summary', 'order.moreDetails': 'More details', 'order.lessDetails': 'Hide details', 'order.lPrice': 'Price', 'order.lQty': 'Size', 'order.lTotal': 'Total',
     't.vol24s': '24h vol', 'book.lockedTag': 'Locked orders', 'order.avbl': 'Avbl', 'mkt.tapHint': 'Tap a row to switch pairs',
     'tab.assets': 'Assets', 'tab.lockNote': 'Assets in open orders stay locked in the contract until filled or cancelled',
-    'pa.wallet': 'In wallet', 'pa.locked': 'In orders', 'pa.vault': 'MM vault', 'pa.needWallet': 'Connect your wallet to see your assets for this pair.',
+    'pa.wallet': 'In wallet', 'pa.locked': 'In orders', 'pa.vault': 'To withdraw', 'pa.needWallet': 'Connect your wallet to see your assets for this pair.',
     'ord.reprice': 'Reprice', 'ord.cancel': 'Cancel', 'ord.repriceTitle': 'Edit order', 'ord.newPrice': 'New price', 'ord.newQty': 'Amount (can only go down)',
-    'ord.confirm': 'Confirm', 'ord.amended': 'Order updated', 'ord.badQty': 'The amount must be above 0 and no more than the remaining {n}.', 'ord.samePx': 'Neither the price nor the amount has changed.',
-    'ord.time': 'Time', 'ord.remain': 'Remaining', 'ord.partial': 'Partially filled',
+    'ord.confirm': 'Confirm', 'ord.amended': 'Order updated', 'ord.badQty': 'The amount must be above 0 and no more than the remaining {n}.', 'ord.samePx': 'Neither the price nor the amount has changed.', 'ord.amendCrossAsk': 'The new price would trade straight away against an order already on the book ({p}). Editing does not fill at the better book price first; it fills at your new price. We suggest canceling this order and placing a new one instead. Edit the price anyway?', 'order.crossNoPlanAsk': 'This limit order could fill right away at book prices, but the book just changed and we could not fetch the orders to fill against. If you continue, it will be placed at your limit price and may fill there instead of at a better price. Continue?', 'order.crossNoPlan': 'Canceled. The book just changed, please try again in a moment.', 'book.srcBoth': 'User orders + market-maker quotes', 'book.srcMm': 'Market-maker quotes', 'ord.wouldCross': 'The new price would trade straight away against orders already on the book. Editing an order does not fill at the better book price first, so you could lose out. Please cancel this order and place a new one at the new price instead; a new order fills at the best book prices first.',
+    'ord.time': 'Time', 'ord.remain': 'Remaining', 'ord.partial': 'Partially filled', 'ord.partialRefunded': 'Partially filled, rest refunded', 'st.expiredOpen': 'Expired, cancel to get funds back',
     'swap.recent': 'Recent quick trades', 'swap.route': 'Route', 'swap.routeVal': '{n} levels · {src}', 'swap.srcMm': 'market maker quotes', 'swap.srcBook': 'on-chain orders', 'swap.srcBoth': 'market maker quotes + on-chain orders',
     'acct.value': 'Asset value (USDT)', 'acct.today': "Today's P&L", 'acct.total': 'Total P&L',
     'acct.sTotal': 'Total', 'acct.sTrading': 'Trading', 'acct.sMm': 'Market making', 'acct.all': 'All',
-    'acct.pnlNote': 'Based on your trades and market making on SORDEX; transfers in or out of your wallet elsewhere are not included. Trading P&L uses average cost; market-making P&L is the vault value minus your net deposits.',
+    'acct.pnlNote': 'Based on your trades and market making on SORDEX; transfers in or out of your wallet elsewhere are not included. Trading P&L uses average cost; market-making P&L is the current value of your market-making funds minus your net deposits.',
     'acct.pnlEmpty': 'No trading or market-making activity yet. Your P&L curve will appear after your first trade.', 'acct.pnlSyncing': 'Syncing your market-making history; that part will update shortly.',
     'acct.tAssets': 'Assets', 'acct.tTrades': 'Trades', 'acct.tLiq': 'Liquidity',
     'acct.colToken': 'Token', 'acct.colTotal': 'Total', 'acct.colValue': 'Value',
     'acct.noOrders': 'No open orders.', 'acct.noTrades': 'No trades yet.', 'acct.noLiq': 'No pairs with liquidity yet.',
-    'acct.roleTaker': 'Taker', 'acct.roleMaker': 'Maker', 'acct.roleMm': 'Market making', 'acct.vaultAvail': 'Vault available', 'acct.vaultPending': 'Pending withdrawal',
+    'acct.roleTaker': 'Taker', 'acct.roleMaker': 'Maker', 'acct.roleMm': 'Market making', 'acct.vaultAvail': 'Deposited earlier, can be withdrawn', 'acct.vaultPending': 'Pending withdrawal',
     'acct.manage': 'Manage', 'acct.trade': 'Trade', 'acct.loading': 'Loading…',
     'foot.product': 'Product', 'foot.dev': 'Developers', 'foot.reclaim': 'Recover assets from earlier contracts', 'foot.terms': 'Quote asset USDT · maker 0.10% · taker 0.30%',
     'nf.title': 'Page not found', 'nf.desc': "The page you're looking for doesn't exist. The link may be wrong, or the page has been taken down.", 'nf.home': 'Back to home',
     'foot.api': 'API docs', 'foot.mm': 'Become a market maker',
     'swap.balShort': "You don't have enough {sym} in your wallet (balance: {n}; buying also needs a {fee}% fee). Please lower the amount.", 'swap.balShortSell': "You don't have enough {sym} in your wallet (balance: {n}). Please lower the amount.",
-    'nav.list': 'List', 'nav.mm': 'Market making', 'nav.pool': 'Liquidity', 'nav.mmpro': 'Market maker', 'nav.referral': 'Referral', 'nav.api': 'API', 'nav.swap': 'Quick Trade', 'nav.lang': 'Language',
+    'nav.list': 'List', 'nav.mm': 'Market making', 'nav.pool': 'Listing', 'nav.mmpro': 'Market maker', 'nav.futures': 'Futures', 'nav.launchpad': 'Launchpad', 'soon.toast': "Coming soon. We're still building this.", 'nav.referral': 'Referral', 'nav.api': 'API', 'nav.swap': 'Quick Trade', 'nav.lang': 'Language',
     'mmx.heroTitle': 'Become a SORDEX market maker', 'mmx.heroSub': 'Non-custodial, no review, instant onboarding. Sign with your funding address to get an API Key and run your own strategy against the order book.',
     'mmx.f1t': 'Non-custodial', 'mmx.f1d': 'Funds stay locked in your own market-making vault or wallet allowance; the platform can never withdraw, and you can pull out anytime.',
     'mmx.f2t': 'Zero maker fee', 'mmx.f2d': 'Verified makers pay no protocol fee on resting orders; only takers pay the normal fee. Better quotes, better rewards.',
@@ -576,17 +662,23 @@ const I18N = {
     'pool.addTitle': 'Add liquidity', 'pool.quoteFixed': 'Quote USDT',
     'pool.tabAdd': 'Add liquidity', 'pool.tabMine': 'My liquidity', 'pool.curToken': 'Token',
     'pool.youPayBase': 'Token in', 'pool.youPayQuote': 'USDT in', 'pool.bal': 'Balance {n}', 'ui.max': 'Max',
-    'pool.addIntro': 'Enter the token contract address, put in your token and an equal value of USDT, and the platform lays out and maintains the order book automatically under a public rule set. The ratio of the two amounts is the opening price; for already-listed tokens the pairing follows the current book price. Funds stay locked in the market-making vault, settled atomically on each fill, never custodied.',
-    'pool.token': 'Token contract address', 'pool.detect': 'Detect', 'pool.tokenPh': '0x… token contract address', 'pool.namePh': 'Name',
+    'pool.addIntro': 'Enter the token contract address, put in your token and an equal value of USDT, and the platform lays out and maintains the order book automatically under a public rule set. The ratio of the two amounts is the opening price; for already-listed tokens the pairing follows the current book price. Funds stay in a market-making vault under your own address and settle atomically on each fill; the platform host can only place quotes for you under the rules and cannot move your funds out.',
+    'pool.pmAuto': 'Pancake price', 'pool.pmCustom': 'Custom price', 'pool.pmRatio': 'By amounts', 'pool.customPh': 'Enter the price you want', 'pool.refSrc': 'Price read from PancakeSwap: {p} USDT (about {d} USDT in the pool). The other side is matched to this price automatically.', 'pool.noRef': "We could not find a reliable PancakeSwap price. You can set the price by the amounts you put in, or enter a price yourself.", 'pool.bookRef': 'This token already has a SorDex order-book price, so the price is locked. PancakeSwap reference: {p} USDT.', 'pool.devWarn': 'Your price is about {p}% away from the PancakeSwap price. A gap this large is easy to arbitrage, so please double-check.', 'pool.devConfirm': 'Your price is about {p}% away from the PancakeSwap price. Arbitrageurs can buy low and sell high against you and your funds will lose value. Continue anyway?', 'wrap.short': 'Not enough BNB. A small amount of BNB must stay in your wallet for network fees, so please top up BNB first.', 'wrap.wrapping': 'Converting BNB to WBNB for trading. Please confirm in your wallet…', 'wrap.unwrap': 'Convert back to BNB', 'wrap.unwrapping': 'Converting back to BNB…', 'wrap.unwrapFail': 'Could not convert back to BNB. Please try again later.', 'pool.myTokens': 'My tokens', 'pool.myTokensLoading': 'Loading the tokens in your wallet…', 'pool.myTokensEmpty': 'No selectable tokens found in your wallet. You can paste a contract address instead.', 'pool.myTokensNeedWallet': 'Please connect your wallet first to pick a token from it.', 'pool.myTokensFail': 'Could not load the tokens in your wallet right now. Please try again later, or paste a contract address.', 'pool.token': 'Token contract address', 'pool.detect': 'Detect', 'pool.tokenPh': '0x… token contract address', 'pool.namePh': 'Name',
     'pool.name': 'Name', 'pool.symbol': 'Symbol', 'pool.decimals': 'Decimals', 'pool.quote': 'Quote', 'pool.logo': 'Logo URL',
     'pool.detecting': 'Detecting token…', 'pool.badAddr': 'Enter a valid BSC (BNB Smart Chain) token contract address.',
     'pool.modeCreate': 'New token: the ratio between your token and USDT amounts sets the opening price.',
     'pool.modeAdd': 'This token is already listed; liquidity will be added at the current book price.',
     'pool.tagNew': 'New listing', 'pool.tagAdd': 'Add to pool', 'pool.tagResume': 'Finish listing',
     'pool.priceInput': 'Listing price (1 token = ? USDT)', 'pool.priceConfirm': 'I have checked this price. Hosted market making will quote around it, so a wrong price could let someone buy your tokens cheaply.',
-    'pool.refBook': 'Order book reference {p}', 'pool.refTrade': 'recent trade price {p}', 'pool.refSep': '; ', 'pool.refNone': "There's no order book or trade price to go by yet. Please enter the real price you know.",
+    'pool.refPancake': 'PancakeSwap price {p}', 'pool.refBook': 'Order book reference {p}', 'pool.refTrade': 'recent trade price {p}', 'pool.refSep': '; ', 'pool.refNone': "There's no order book or trade price to go by yet. Please enter the real price you know.",
     'pool.priceFar': "Your price is more than 20% away from the reference. Please double-check it. Someone may also have placed an off-market order on purpose, so go by the real price you know.",
     'pool.priceNeed': 'Please enter a listing price first.', 'pool.priceConfirmNeed': 'Please check the listing price and tick the confirmation box below.',
+    'pool.subPriceTitle': 'Confirm the market-making price', 'pool.subPriceIntro': 'Listing for this pair is not finished yet. Hosted market making will quote both sides around the price you confirm. The default comes from the ratio of the two tokens in your vault; the order book is only a reference, since someone may have placed an off-market order on purpose.', 'pool.subPriceOk': 'Confirm price and continue', 'pool.refVault': 'Vault ratio {p}',
+    'pool.hostDiscTitle': 'Authorize platform hosting', 'pool.hostDiscIntro': 'This step lets the platform host place orders on the book for you. Please review what you are authorizing before you sign:', 'pool.hostDiscHost': 'Host address', 'pool.hostDiscScope': 'Applies to', 'pool.hostDiscScopeAll': 'Every pair under this wallet address',
+    'pool.hostDiscTtl': 'Valid for', 'pool.hostDiscForever': 'No expiry, until you revoke it', 'pool.hostDiscDays': '{d} days', 'pool.hostDiscCap': 'Spending limit', 'pool.hostDiscCapOn': 'Up to {p}% of your allowance every {w} minutes', 'pool.hostDiscCapOff': 'Quotes stay within the budget you set for each pair and your allowance',
+    'pool.hostDiscBand': 'Price range', 'pool.hostDiscBandOn': 'From 1/{f} to {f} times the listing price', 'pool.hostDiscBandOff': 'No price limit',
+    'pool.hostDiscNote': 'The host can only place quotes under the quoting rules and cannot move your funds out. You can pause quoting, reset the price range or revoke this at any time under "My liquidity".', 'pool.hostDiscCheck': 'I understand what I am authorizing', 'pool.hostDiscNeed': 'Please tick the confirmation box first.', 'pool.hostDiscOk': 'Continue to sign', 'pool.hostDiscCancel': 'Cancel',
+    'pool.doneNoHost': 'Your funds are in, but hosted market making is unavailable right now, so the book is not set up yet. Please come back later and click "Finish listing".', 'mmx.errCapRequired': 'The platform requires a hosting limit before market making can start. Please contact us or try again later.', 'mmx.errBandRequired': 'You authorized an agent directly, so you need to set a price range for this pair first; otherwise none of the agent-signed quotes can fill. Please set the price range on the market maker page.', 'pool.setupCanceled': 'Canceled. No transaction was sent.',
     'pool.rebandTitle': 'Confirm the band center price', 'pool.rebandIntro': 'The band will be set from 1/{f} to {f} times this price, and hosted market making will only quote inside it. Please confirm the real price rather than copying the order book.', 'pool.rebandConfirm': 'Confirm and reset band', 'pool.rebandCancel': 'Cancel',
     'pool.price': 'Mid price (1 token = ? USDT)', 'pool.createFee': 'Listing fee (deters squatting, paid to the platform)',
     'pool.createFeeShort': "Listing a new token costs a {fee} BNB listing fee, plus a little BNB for network gas. Your wallet doesn't have enough BNB, so please top up first.", 'pool.vaultBase': 'Token available in pool', 'pool.vaultQuote': 'USDT available in pool',
@@ -606,19 +698,40 @@ const I18N = {
     'pool.stDepositing': 'Depositing market-making funds, confirm in your wallet…', 'pool.stDeposited': 'Funds deposited to the vault',
     'pool.stAuthorizing': 'Authorizing the platform market-making agent, confirm in your wallet…',
     'pool.stBanding': 'Setting the market-making price band, confirm in your wallet…',
-    'pool.stSigning': 'Confirm each step in your wallet (popups appear back to back)…', 'pool.stConfirming': 'Submitted; waiting for each to confirm on-chain…',
+    'pool.stSigning': 'Your wallet will open for each step in turn. Please confirm each one…', 'pool.stConfirming': 'Submitted; waiting for each to confirm on-chain…',
     'pool.bandFail': 'The market-making price band could not be set, so the listing is not complete yet. Your funds are in the vault — please retry from “My liquidity” shortly.',
     'pool.stSubscribing': 'Starting automated market making…', 'pool.done': 'Done. Your book is being laid out and will be maintained over time.',
     'pool.stIndexing': 'Registering the listing…', 'pool.subFail': 'Market making did not start, so the listing is not complete yet. Your funds are in the vault — please retry from “My liquidity” shortly.', 'pool.metaFail': 'Registering the listing failed, please try again shortly.', 'err.noWallet': 'No browser wallet detected. Please install a wallet extension first.', 'err.wrongNet': 'Please switch to the correct network in your wallet.', 'err.connectFail': 'Could not connect your wallet. Please try again.',
+    'wallet.getIt': 'Get it', 'wallet.openingSite': '{n} was not detected. We opened its official site — install it, then refresh this page to connect.', 'wallet.pickTitle': 'Select a wallet', 'wallet.pickHint': 'By connecting you agree to sign transactions with this wallet. SorDex never holds your private keys.', 'wallet.detected': 'Detected', 'wallet.injected': 'Browser wallet', 'wallet.scanQr': 'Scan QR', 'wallet.switch': 'Switch wallet', 'wallet.wcOpening': 'Opening WalletConnect…',
+    'err.walletMissing': 'This wallet was not detected. Please install it and try again.', 'err.walletRejected': 'You cancelled the connection in your wallet. Tap “Connect wallet” to try again.', 'err.wcLib': 'The wallet connector is still loading. Please refresh the page and try again.', 'err.wcTimeout': 'The network is slow and the connection timed out. Please try again shortly.',
     'wallet.disconnected': 'Wallet disconnected', 'book.clickFill': 'Click to fill price', 'chart.source': 'Source: on-chain fills', 'chart.candles': 'candles',
     'tax.buy': 'buy', 'tax.sell': 'sell', 'order.noBookForMarket': 'There are no quotes on the book to market-fill against, so please place a limit order instead.', 'order.noCrossable': 'There are no crossable orders on the book right now.',
     'punct.comma': ', ', 'ref.bindOk': 'Bound successfully', 'ref.claimOk': 'Claimed successfully', 'order.sizeUnit': 'Size', 'order.failGeneric': 'The transaction did not go through. Please try again.',
     'pool.detectFail': 'We could not recognize this token right now. Please check the address and try again.',
-    'mmx.errBanned': 'This market-maker address has been suspended by the platform. Please contact us.', 'mmx.errLimit': 'You have reached the limit for claiming keys. Please try later or contact us.', 'mmx.errSig': 'The signature was not accepted. Please sign again.', 'mmx.errBadInput': 'Some of the details are invalid. Please check and submit again.', 'pool.metaNotCreator': 'Only the wallet that created this pair can register its name and logo.', 'pool.metaSkip': 'The name and logo were not registered. Market making is not affected, and you can ask the platform to add them later.',
+    'mmx.errBanned': 'This market-maker address has been suspended by the platform. Please contact us.', 'mmx.errHostAuth': 'Platform-hosted market making is not authorized yet. Please complete the "Authorize platform hosting" step first.', 'mmx.errHostDown': 'Platform hosting is under maintenance and cannot be turned on right now. Please try again later.', 'mmx.errLimit': 'You have reached the limit for claiming keys. Please try later or contact us.', 'mmx.errSig': 'The signature was not accepted. Please sign again.', 'mmx.errBadInput': 'Some of the details are invalid. Please check and submit again.', 'pool.metaNotCreator': 'Only the wallet that created this pair can register its name and logo.', 'pool.metaSkip': 'The name and logo were not registered. Market making is not affected, and you can ask the platform to add them later.',
     'ob.title': 'Listing progress', 'ob.needSign': '{n} wallet confirmation(s) left',
-    'ob.stepCreate': 'Create pair', 'ob.stepIndex': 'Save name and logo (off-chain, no signature)', 'ob.stepApproveBase': 'Approve token', 'ob.stepApproveQuote': 'Approve USDT', 'ob.stepDeposit': 'Deposit funds', 'ob.stepAgent': 'Authorize MM agent', 'ob.stepBand': 'Set price band', 'ob.stepSubscribe': 'Start market making',
+    'ob.stepCreate': 'Create pair', 'ob.stepIndex': 'Wait for the pair to go live',
+    'info.section': 'About this token', 'info.edit': 'Edit details', 'info.editLink': 'Edit token details', 'info.back': 'Token details', 'info.title': 'Token details',
+    'info.newBanner': 'Your token is listed. Now you can add its details, which will appear on the token page. You can also skip this and come back any time.',
+    'info.hint': 'Only the wallet that created this pair can edit these details. Saving asks you to sign a message in your wallet, which costs no gas. Blank fields are not shown.',
+    'info.name': 'Display name', 'info.namePh': 'e.g. Token Finance', 'info.logo': 'Logo URL', 'info.desc': 'About the project',
+    'info.descPh': 'What the project does, what the token is used for, the team and the roadmap', 'info.website': 'Website', 'info.twitter': 'X (Twitter)', 'info.telegram': 'Telegram',
+    'info.discord': 'Discord', 'info.whitepaper': 'Whitepaper', 'info.email': 'Contact email', 'info.emailPh': 'Kept private. Only the platform sees it, so we can reach your team',
+    'info.xPh': 'https://x.com/… or @handle', 'info.tgPh': 'https://t.me/… or @handle',
+    'info.emailKept': 'An email is already on file. Leave this blank to keep it.', 'info.save': 'Save', 'info.later': 'Fill in later',
+    'info.logoUpload': 'Upload image', 'info.logoUploading': 'Processing the image…', 'info.logoTip': 'The image is cropped to a square and resized to 256x256 automatically. You can also paste an image link.', 'info.logoBadType': 'Only PNG, JPG and WebP images are supported. Please pick another file.', 'info.logoTooBig': 'That image is too large. Please choose one under 5 MB.', 'info.logoUploadFail': 'The image could not be uploaded. Please try another image or try again later.', 'info.autoFilled': 'The name and logo were filled in from on-chain data and public token lists. Please check them before saving.', 'info.signing': 'Please sign in your wallet…', 'info.saving': 'Saving…', 'info.saved': 'Token details updated',
+    'info.empty': "The project hasn't added any details yet.",
+    'info.needWallet': 'Please connect the wallet that created this pair. You can edit once it is connected.',
+    'info.platformListed': 'This pair was listed directly by the platform, so its details are maintained by the platform. Please contact us if anything needs changing.',
+    'info.notCreator': "The connected wallet didn't create this pair (it was created by {a}), so you can only view these details. Switch to that wallet to edit them.",
+    'info.notCreatorShort': 'Only the wallet that created this pair can edit its details. Please switch to that wallet and try again.',
+    'info.sigAgain': 'That signature has expired. Please click Save again to sign a new one.', 'info.tooFast': "You're doing that too often. Please wait a minute and try again.",
+    'info.badField': "One of the fields isn't in the right format. Please check and save again.", 'info.saveFail': "The details couldn't be saved. Please try again shortly.", 'info.rejected': 'You cancelled the signature in your wallet, so nothing was saved.',
+    'info.bad.logo': 'The logo needs to be an image link starting with https.', 'info.bad.website': 'The website needs to be a link starting with https.', 'info.bad.whitepaper': 'The whitepaper needs to be a link starting with https.',
+    'info.bad.twitter': 'For X (Twitter), enter an x.com link or an @handle.', 'info.bad.contactTg': 'For Telegram, enter a t.me link or an @handle.',
+    'info.bad.discord': 'For Discord, enter an invite link starting with discord.gg.', 'info.bad.contactEmail': "That email address doesn't look right. Please check it.", 'info.bad.description': 'The project description can be at most 2000 characters.', 'ob.stepApproveBase': 'Approve token', 'ob.stepApproveQuote': 'Approve USDT', 'ob.stepDeposit': 'Deposit funds', 'ob.stepAgent': 'Authorize platform hosting', 'ob.stepBand': 'Set price band', 'ob.stepCap': 'Set hosting limit', 'ob.stepSubscribe': 'Start market making',
     'ob.pending': 'Pending', 'ob.doing': 'In progress', 'ob.done': 'Done', 'ob.skip': 'Ready', 'ob.signBtn': 'Sign next step',
-    'ob.signHint': 'Each step opens your wallet — confirm them one by one and keep this page open.',
+    'ob.signHint': 'Your wallet opens automatically for each step. Confirm them one by one and keep this page open. If a step does not finish, tap the button to continue it yourself.', 'ob.autoWait': 'Waiting for wallet confirmation ({i}/{n}) · {s}…', 'ob.retryBtn': 'Continue signing ({i}/{n}) · {s}', 'ob.stuckBtn': 'Wallet did not open? Try again ({i}/{n}) · {s}', 'ob.stuckHint': 'Your wallet does not seem to have opened. Check your wallet for a pending request first; if there is an old request for this step, reject it, then tap the button below to try again so it is not submitted twice.', 'ob.stoppedRejected': 'You cancelled this step in your wallet. Tap the button below to continue.', 'ob.stoppedError': 'This step was not sent. Please check your wallet, then tap the button below to continue.',
     'ob.resumeTitle': 'Previous listing unfinished', 'ob.resumeDesc': 'Your previous {sym} listing did not finish. Any funds already deposited are safe in the vault. You can resume, or cancel this (funds stay in the vault and can be withdrawn anytime from “My liquidity”).', 'ob.resume': 'Resume', 'ob.cancel': 'Cancel',
     'pool.exists': 'This token is already listed; switched to adding liquidity.',
     'pool.mineTitle': 'My market making', 'pool.mineSrc': 'Funds locked in the vault',
@@ -628,17 +741,17 @@ const I18N = {
     'pool.cardBase': 'Token balance', 'pool.cardQuote': 'USDT balance', 'pool.cardPending': 'Pending withdrawal', 'pool.reqAt': 'Requested', 'pool.unlockAt': 'Unlocks', 'pool.leftMin': '{n} min left', 'pool.unlocked': 'Unlocked, ready to withdraw',
     'pool.cardAvail': 'Available',
     'pool.removeLabel': 'Remove', 'pool.removeBtn': 'Remove',
-    'pool.removeAmt': 'You will redeem {n} {sym}', 'pool.removeAmtPair': 'You will withdraw proportionally: {list}', 'pool.removeConfirm': 'Confirm redeem',
+    'pool.removeAmt': 'You will redeem {n} {sym}', 'pool.removeAmtPair': 'You will withdraw proportionally: {list}', 'pool.removeConfirm': 'Confirm withdrawal',
     'pool.execBtn': 'Execute withdrawal', 'pool.cancelBtn': 'Cancel withdrawal',
-    'pool.hostTitle': 'Hosted market making', 'pool.hostAgent': 'Hosting agent', 'pool.hostOn': 'Authorized until {d}', 'pool.hostOff': 'Not authorized (hosted quoting is off)', 'pool.hostExpired': 'Authorization expired (hosted quoting is off)',
-    'pool.hostBand': 'Price guard band', 'pool.hostBandNone': 'Not set, so quotes signed by the agent will be rejected on-chain', 'pool.hostBandRange': '{lo} to {hi} USDT',
+    'pool.hostTitle': 'Hosted market making', 'pool.hostAgent': 'Platform hosting', 'pool.hostOn': 'Authorized until {d}', 'pool.hostOnForever': 'Authorized, no expiry', 'pool.hostOff': 'Not authorized (hosted quoting is off)', 'pool.hostExpired': 'Authorization expired (hosted quoting is off)',
+    'pool.hostBand': 'Price guard band', 'pool.hostBandNone': 'Not set (no price limit)', 'pool.hostBandRange': '{lo} to {hi} USDT',
     'pool.hostBandOut': 'The current price {p} is outside your guard band, so hosted quoting is paused. Reset the band to the current price.',
-    'pool.hostRebandBtn': 'Reset band to current price', 'pool.hostRevokeBtn': 'Revoke hosting agent',
+    'pool.hostRebandBtn': 'Reset band to current price', 'pool.hostRevokeBtn': 'Revoke platform hosting',
     'pool.hostRevokeAsk': 'Once revoked, the platform can no longer quote for you, and every quote it already sent is cancelled right away. Revoke now?',
     'pool.hostNoMid': 'There is no reference price for this pair right now, so the band cannot be reset yet.', 'pool.hostBadPrice': 'The price is too small to turn into a valid band. Please contact the platform.',
-    'pool.hostBusy': 'Please confirm in your wallet…', 'pool.hostRebandOk': 'Band updated to 1/{f}x to {f}x of the current price.', 'pool.hostRevokeOk': 'Hosting agent revoked. All earlier quotes are now void.',
+    'pool.hostBusy': 'Please confirm in your wallet…', 'pool.hostRebandOk': 'Band updated to 1/{f}x to {f}x of the current price.', 'pool.hostRevokeOk': 'Platform hosting revoked. All earlier quotes are now void.',
     'pool.hostFail': 'That did not go through. Please try again in a moment.',
-    'pool.removing': 'Starting removal, confirm in your wallet…', 'pool.removed': 'Removal started; funds entered the withdrawal lock-up window.',
+    'pool.removing': 'Withdrawing, confirm in your wallet…', 'pool.removed': 'Withdrawn. The funds are back in your wallet.', 'pool.quoteState': 'Quoting', 'pool.quoteLive': 'Live', 'pool.quotePaused': 'Paused', 'pool.pauseHint': 'Pausing stops every quote you have on every pair right away, including platform-hosted market making. Your funds stay in your own wallet and are not affected.', 'pool.resumeHint': 'After you resume, hosted market making re-quotes automatically with your settings. Hosted quotes signed before the pause have all been cancelled and can no longer fill.', 'pool.pauseBtn': 'Pause quoting', 'pool.resumeBtn': 'Resume quoting', 'pool.pauseAsk': 'Pausing stops every quote you have on every pair right away. Pause now?',
     'pool.execOk': 'Withdrawal received.', 'pool.cancelOk': 'Withdrawal cancelled.',
     'pool.noPending': 'No pending withdrawal to execute.', 'pool.notUnlocked': 'The withdrawal is still within the lock-up window, unlocks at:',
     'pool.advTitle': 'I am a professional market maker / want a custom strategy',
@@ -649,7 +762,7 @@ const I18N = {
     'pool.advFail': 'Submission failed, please try again later.',
     'pool.advTooMany': 'Too many submissions, please try again in a moment.',
     'pool.detectFail': 'Could not detect the token. Please check the contract address and try again.',
-    'pool.addFail': 'Adding liquidity did not go through, please try again later.',
+    'pool.addFail': 'Adding liquidity did not go through, please try again later.', 'pool.needCustomPx': 'You chose a custom price. Please enter the opening price first.',
     'pool.txReverted': 'The step "{step}" did not go through on-chain, and no funds were lost. Click "Add liquidity & list" again: finished steps are skipped and it picks up from here.',
     'pool.rebandReverted': 'Resetting the price band did not go through on-chain. Please try again shortly.',
     'pool.opFail': 'The operation did not go through, please try again later.',
@@ -657,7 +770,8 @@ const I18N = {
     'swap.title': 'Quick Trade', 'swap.sub': 'Pick a token and amount, fill at market against the live book',
     'swap.buy': 'Buy', 'swap.sell': 'Sell', 'swap.youPay': 'You pay', 'swap.youGet': 'You receive (est.)',
     'swap.token': 'Token', 'swap.slip': 'Max slippage', 'swap.avgPrice': 'Avg price', 'swap.impact': 'Price impact',
-    'swap.minGet': 'Min received', 'swap.fee': 'Fee', 'swap.btnBuy': 'Market buy', 'swap.btnSell': 'Market sell',
+    'num.noNegative': 'Only positive numbers are allowed, so the minus sign was removed.', 'num.noExp': 'Please type the number in full; formats like 1e5 are not supported.', 'num.digitsOnly': 'Only digits and a decimal point are allowed.', 'num.maxDec': 'Up to {n} decimal places; the extra digits were removed.', 'num.noDec': 'Only whole numbers are allowed here.',
+    'err.decMismatch': 'The decimals reported for this token do not match the chain, so we stopped to keep your funds safe. Please refresh the page and try again, or contact us.', 'swap.minGet': 'Min received', 'swap.maxPay': 'Max you pay', 'swap.fee': 'Fee', 'swap.btnBuy': 'Market buy', 'swap.btnSell': 'Market sell',
     'swap.transferTax': 'Token transfer tax', 'swap.taxUnknown': 'This token may charge a transfer tax; the amount you actually receive can be lower.',
     'swap.submitting': 'Submitting…', 'swap.done': 'Trade submitted, waiting for on-chain confirmation.',
     'swap.badAmount': 'Please enter a valid amount.', 'swap.selectToken': 'Please pick a token to trade first.',
@@ -665,7 +779,7 @@ const I18N = {
     'swap.insufficient': 'Not enough depth on the book; only a partial fill is possible.',
     'swap.enterAmount': 'Enter an amount to see the estimated fill.', 'swap.flip': 'Flip buy/sell',
     'mkt.hint': 'Tap any row for token details', 'mkt.depth': 'Book depth', 'mkt.open': 'Open orders',
-    'mkt.chg': '24h change', 'mkt.vol': '24h volume', 'mkt.notOpen': 'Not open',
+    'mkt.chg': '24h change', 'mkt.vol': '24h volume', 'mkt.notOpen': 'Not open', 'dl.tag': 'Delisted', 'dl.hint': 'This pair has been delisted and can no longer be traded. You can withdraw the funds and cancel the orders left in it at any time.', 'dl.reason': 'Reason: ', 'dl.vault': 'Market-making funds', 'dl.withdraw': 'Withdraw all to wallet', 'dl.orders': 'Open orders', 'dl.cancel': 'Cancel all', 'mkt.paused': 'Trading paused', 'tn.paused': 'Trading on this pair is paused. You cannot place orders or trade right now, but you can cancel orders, and market-making funds can be withdrawn at any time.', 'tn.hidden': 'This pair has too little liquidity and has been hidden from the market list. If liquidity does not recover, it will be delisted on {d}. After delisting you can still cancel orders and withdraw funds.', 'tn.notice': 'Notice: ',
     'mkt.dimVol': 'Volume', 'mkt.dimGain': 'Gainers', 'mkt.dimNew': 'New', 'mkt.dimAll': 'All',
     'mkt.topVol': 'Top volume', 'mkt.topGain': 'Top gainers', 'mkt.topNew': 'New listings', 'mkt.pairsCount': 'pairs · Quote USDT',
     'home.title': 'Non-custodial spot order-book DEX', 'home.sub': 'Placing an order locks assets in the contract; each fill settles atomically back to your wallet. No deposits or withdrawals, and the platform can never touch your funds.',
@@ -831,9 +945,9 @@ const I18N = {
     'order.selfTrade': 'Everything you could fill on the book is your own orders or market-making quotes, and you cannot trade against yourself. Use a different wallet to take the order, or wait for quotes from other users or market makers.',
     'order.slippage': 'The fill would have been much smaller than expected because the book moved while you were confirming. To protect you, the order was cancelled and nothing was charged. Please refresh and try again.',
     'order.noFill': 'This order did not fill: the matching quotes may have just been taken or expired. Please refresh and try again.',
-    'order.minQty': 'Below the minimum order size; you need at least', 'order.minNotional': 'Below the minimum order value; this order must be at least',
+    'order.tooSmall': 'This limit order is too small. Each order must be at least {n} {qs}, which at this price means at least {b} {s}. Please increase the amount, or use a market order instead.', 'order.minQty': 'Below the minimum order size; you need at least', 'order.minNotional': 'Below the minimum order value; this order must be at least',
     'order.restTooSmall': 'The fillable part of your order went through. The rest was too small to post on the book; a resting order must be at least',
-    'order.approving': 'Approving this token (first time only)…',
+    'order.approving': 'Approving this token (first time only)…', 'order.stuckHint': 'This transaction has been waiting a long time for a reply from your wallet, so the button is available again. If you already confirmed it in your wallet, please check My orders or the block explorer shortly before submitting again.',
     'order.approveSync': 'Approval confirmed, waiting for the network to catch up…',
     'order.quotesMoved': 'The quotes on the book just changed, so this order can no longer fill at the current price. Please check the latest book and try again.',
     'tab.orders': 'Open orders', 'tab.trades': 'Recent trades', 'tab.myTrades': 'My trades',
@@ -867,6 +981,881 @@ const I18N = {
   },
 };
 
+Object.assign(I18N.zh, {
+  'pool.subRejected': '你取消了开启自动做市的签名。资金已在金库里，可以稍后在「我的流动性」里继续。',
+  'mmw.heroSub': '资金留在你自己的钱包或多签里，只授权额度。可以交给平台自动做市，也可以用自己的程序报价。',
+  'mmw.tabOnboard': '开始做市', 'mmw.tabKey': 'API Key',
+  'mmw.s1': '资金放在哪个地址', 'mmw.s2': '谁来报价', 'mmw.s3': '选交易对，设额度', 'mmw.s4': '链上授权',
+  'mmw.s5hosted': '开启自动做市', 'mmw.s5self': '领取 API Key',
+  'mmw.makerTip': '填做市资金所在的地址：普通钱包、Safe 多签或其他合约钱包都可以。',
+  'mmw.kindEoa': '普通钱包', 'mmw.kindSafe': 'Safe 多签（{m}/{n}）', 'mmw.kindContract': '合约钱包',
+  'mmw.tipEoaSelf': '这就是你当前连接的钱包，后面的每一步都在本页签名。',
+  'mmw.tipEoaOther': '这个地址不是你当前连接的钱包。链上授权需要切换到这个地址的钱包来签。',
+  'mmw.tipSafe': '链上授权会合成一笔多签交易：点「在 Safe 中打开」，签名人确认一次即可。',
+  'mmw.tipSafeIn': '你正在 Safe 里使用本页，链上授权会合成一笔交易提交给 Safe。',
+  'mmw.tipContract': '这是合约钱包。页面会给出每一笔交易的参数，请用这个合约自己的方式执行。',
+  'mmw.hostedT': '平台自动做市', 'mmw.hostedD': '不用写代码。平台程序按你设的价格在盘口两边挂单，只能在你授权的额度和价格范围内成交。',
+  'mmw.selfT': '我自己的做市程序', 'mmw.selfD': '你用自己的程序通过 API 报价。需要指定一个签名钱包，并领取 API Key。',
+  'mmw.pair': '交易对', 'mmw.pairPick': '请选择交易对', 'mmw.price': '当前价格（USDT）', 'mmw.priceFromLast': '已自动取最近成交价，可修改', 'mmw.priceFromBook': '已自动取盘口中间价，可修改', 'mmw.priceManual': '这个币还没有成交和挂单，请手动填写',
+  'mmw.priceNeed': '这个币还没有价格，请手动填一个当前价格。它用来设定允许成交的价格范围，平台自动做市也从这个价格开始挂单。',
+  'mmw.bandTip': '允许成交的价格范围：{lo} 到 {hi} USDT（当前价的 1/3 到 3 倍）。超出这个范围的报价不会成交，用来防止签名钱包泄露后被按离谱价格成交。',
+  'mmw.bandExists': '这个交易对已经设过价格范围，沿用现有设置。',
+  'mmw.baseAmt': '授权代币数量', 'mmw.quoteAmt': '授权 USDT 数量', 'mmw.bal': '余额 {n} {sym}',
+  'mmw.amtTip': '只授权你打算用来做市的数量。卖单最多卖出授权的代币，买单最多花掉授权的 USDT，资金一直留在你的地址里。',
+  'mmw.amtBad': '数量格式不对，请填写数字。', 'mmw.amtNone': '还没填授权数量，至少填一边才能挂单。',
+  'mmw.signer': '签名钱包（你的做市程序用它签报价）',
+  'mmw.signerTip': '建议用一个只放少量 BNB 的新钱包，不要用资金地址本身。它只能签报价，不能转走资金。',
+  'mmw.signerNeed': '请填写签名钱包地址。',
+  'mmw.planTitle': '需要完成的链上授权', 'mmw.revokeTitle': '撤销授权', 'mmw.planLeft': '还剩 {n} 项',
+  'mmw.stApproveBase': '授权 {n} {sym} 用于做市', 'mmw.stApproveQuote': '授权 {n} USDT 用于做市',
+  'mmw.stCustody': '切换为「资金留在自己地址」的做市方式',
+  'mmw.stAgentHosted': '允许平台程序代你报价（到 {date}）', 'mmw.stAgentSigner': '指定签名钱包（到 {date}）',
+  'mmw.stAgentRenew': '报价授权快到期了，续期到 {date}',
+  'mmw.stBand': '设定允许成交的价格范围（{lo} 到 {hi} USDT）', 'mmw.stBandSet': '价格范围已设定',
+  'mmw.stRevokeBase': '{sym} 授权额度归零', 'mmw.stRevokeQuote': 'USDT 授权额度归零',
+  'mmw.stRevokeHosted': '取消平台程序的报价授权', 'mmw.stRevokeSigner': '取消签名钱包的报价授权',
+  'mmw.blockVault': '这个地址正在用「资金存入金库」的方式做市。切换后金库里的做市会失效。请换一个地址，或先在「我的流动性」里撤出金库资金。',
+  'mmw.warnCustody': '切换做市方式后，这个地址之前签过的报价会全部作废。',
+  'mmw.signNext': '签名第 {i} 步，共 {n} 步：{label}', 'mmw.waiting': '请在钱包里确认…',
+  'mmw.confirming': '已全部签名，正在等待链上确认…', 'mmw.chainOk': '链上授权已完成。',
+  'mmw.txFailed': '「{step}」没有成功，请检查后重试。', 'mmw.txFail': '交易没有发出去，请重试。',
+  'mmw.switchWallet': '请在钱包里切换到资金地址 {a} 后再操作。',
+  'mmw.safeSend': '提交到 Safe（{n} 项合成 1 笔交易）', 'mmw.safeSent': '已提交到 Safe。签名人确认并执行后，点「刷新状态」。',
+  'mmw.safeFail': '提交到 Safe 没有成功，请重试。',
+  'mmw.safeBar': '正在 Safe 中使用：{a}', 'mmw.safeWrongChain': '请在 Safe 里切换到 BNB Chain 后再使用。',
+  'mmw.openInSafe': '在 Safe 中打开（推荐）', 'mmw.openInSafeTip': '会在 Safe 网页里打开本页，选好交易对后链上授权合成一笔交易。',
+  'mmw.contractManual': '请按下面的参数，用这个合约钱包自己的方式逐笔执行。',
+  'mmw.download': '下载 Safe 批量交易文件', 'mmw.showParams': '查看每笔交易的参数', 'mmw.refresh': '刷新状态',
+  'mmw.chainDone': '链上授权已全部完成。', 'mmw.revokeDone': '授权已全部撤销。', 'mmw.revokeNothing': '没有需要撤销的授权。',
+  'mmw.revokeEntry': '撤销授权', 'mmw.back': '返回',
+  'mmw.finishWait': '完成上面的链上授权后进行这一步。',
+  'mmw.signOutside': '这一步需要用钱包签名。请用 Safe 任一签名人的钱包，在新窗口打开下面的链接完成。',
+  'mmw.openSignPage': '在新窗口打开签名页', 'mmw.needSafeOwner': '当前连接的钱包不是这个 Safe 的签名人，请换用签名人的钱包。',
+  'mmw.needSigner': '当前连接的钱包没有被这个地址授权，请换用资金地址授权的签名钱包。',
+  'mmw.hostedPrice': '做市价格', 'mmw.hostedNote': '签名只是确认做市参数，不花 gas，也不会动你的资金。',
+  'mmw.hostedStart': '签名开启自动做市', 'mmw.hostedStarted': '自动做市已开启，盘口会在一分钟内出现。',
+  'mmw.hostedOn': '自动做市运行中。', 'mmw.hostedStop': '停止自动做市', 'mmw.hostedStopped': '自动做市已停止。',
+  'mmw.hostedFail': '没有成功，请稍后重试。', 'mmw.signing': '请在钱包里签名…',
+  'mmw.keyHave': '这个地址已经有 API Key。', 'mmw.keyManage': '去管理 API Key',
+  'mmw.keyIntro': '自己的做市程序报价需要 API Key。平台自动做市不需要。',
+  'mmw.stFail': '暂时读不到这个地址的状态，请稍后再试。',
+  'mmw.f1d': '资金始终在你自己的地址里，只授权额度。平台没有提现权，随时可以撤销授权。',
+  'mmw.f2t': '签名地址可分开', 'mmw.f2d': '授权在你自己的钱包里完成，另指定的签报价地址只能报价。',
+  'mmw.f3t': '风险有上限', 'mmw.f3d': '成交只在你设的价格范围和授权额度内发生，签名钱包泄露也越不过这两道线。',
+  'mmw.f4d': '专业团队可以用自己的程序通过 API 报价，完全掌控价格和节奏。',
+});
+Object.assign(I18N.en, {
+  'pool.subRejected': 'You cancelled the signature that starts market making. Your funds are in the vault; you can continue later from "My liquidity".',
+  'mmw.heroSub': 'Your funds stay in your own wallet or multisig; you only grant an allowance. Let the platform make markets for you, or quote with your own bot.',
+  'mmw.tabOnboard': 'Start market making', 'mmw.tabKey': 'API key',
+  'mmw.s1': 'Where are your funds?', 'mmw.s2': 'Who quotes?', 'mmw.s3': 'Pick a pair and set allowances', 'mmw.s4': 'On-chain approvals',
+  'mmw.s5hosted': 'Start market making', 'mmw.s5self': 'Get an API key',
+  'mmw.makerTip': 'Enter the address that holds your market-making funds: a regular wallet, a Safe multisig or another contract wallet.',
+  'mmw.kindEoa': 'Regular wallet', 'mmw.kindSafe': 'Safe multisig ({m} of {n})', 'mmw.kindContract': 'Contract wallet',
+  'mmw.tipEoaSelf': 'This is your connected wallet. You will sign each step on this page.',
+  'mmw.tipEoaOther': 'This is not your connected wallet. Switch to this address in your wallet to sign the approvals.',
+  'mmw.tipSafe': 'The approvals are bundled into one multisig transaction. Tap "Open in Safe" and your signers confirm once.',
+  'mmw.tipSafeIn': 'You are using this page inside Safe. The approvals will be sent to Safe as one transaction.',
+  'mmw.tipContract': 'This is a contract wallet. The page lists the parameters of each transaction for you to execute with that contract.',
+  'mmw.hostedT': 'Platform market making', 'mmw.hostedD': 'No code needed. The platform bot quotes both sides at your price, and can only trade within your allowance and price range.',
+  'mmw.selfT': 'My own bot', 'mmw.selfD': 'Your bot quotes through the API. You choose a signing wallet and get an API key.',
+  'mmw.pair': 'Trading pair', 'mmw.pairPick': 'Choose a pair', 'mmw.price': 'Current price (USDT)', 'mmw.priceFromLast': 'Filled from the last trade; you can edit it', 'mmw.priceFromBook': 'Filled from the order book mid price; you can edit it', 'mmw.priceManual': 'No trades or orders yet for this token; please enter a price',
+  'mmw.priceNeed': 'This token has no price yet. Please enter the current price. It sets the allowed trading range, and platform market making starts quoting from it.',
+  'mmw.bandTip': 'Allowed trading range: {lo} to {hi} USDT (1/3x to 3x the current price). Quotes outside it will not fill, which protects you if a signing wallet leaks.',
+  'mmw.bandExists': 'A price range is already set for this pair and will be kept.',
+  'mmw.baseAmt': 'Token allowance', 'mmw.quoteAmt': 'USDT allowance', 'mmw.bal': 'Balance {n} {sym}',
+  'mmw.amtTip': 'Approve only what you plan to use. Sell orders can sell at most the approved tokens and buy orders can spend at most the approved USDT. Funds stay in your address.',
+  'mmw.amtBad': 'Please enter a valid number.', 'mmw.amtNone': 'No allowance entered yet. Fill in at least one side so orders can be placed.',
+  'mmw.signer': 'Signing wallet (your bot signs quotes with it)',
+  'mmw.signerTip': 'Use a fresh wallet with a little BNB, not the funding address itself. It can only sign quotes; it cannot move funds.',
+  'mmw.signerNeed': 'Please enter the signing wallet address.',
+  'mmw.planTitle': 'On-chain approvals to complete', 'mmw.revokeTitle': 'Revoke approvals', 'mmw.planLeft': '{n} left',
+  'mmw.stApproveBase': 'Approve {n} {sym} for market making', 'mmw.stApproveQuote': 'Approve {n} USDT for market making',
+  'mmw.stCustody': 'Switch to "funds stay in my address" mode',
+  'mmw.stAgentHosted': 'Let the platform bot quote for you (until {date})', 'mmw.stAgentSigner': 'Set the signing wallet (until {date})',
+  'mmw.stAgentRenew': 'Quoting permission expires soon; renew until {date}',
+  'mmw.stBand': 'Set the allowed price range ({lo} to {hi} USDT)', 'mmw.stBandSet': 'Price range is set',
+  'mmw.stRevokeBase': 'Set the {sym} allowance to zero', 'mmw.stRevokeQuote': 'Set the USDT allowance to zero',
+  'mmw.stRevokeHosted': 'Remove the platform bot\'s quoting permission', 'mmw.stRevokeSigner': 'Remove the signing wallet\'s quoting permission',
+  'mmw.blockVault': 'This address is market making with funds in the vault. Switching would stop that. Use a different address, or first withdraw the vault funds under "My liquidity".',
+  'mmw.warnCustody': 'Switching mode cancels every quote this address has signed before.',
+  'mmw.signNext': 'Sign step {i} of {n}: {label}', 'mmw.waiting': 'Confirm in your wallet…',
+  'mmw.confirming': 'All signed. Waiting for on-chain confirmation…', 'mmw.chainOk': 'On-chain approvals are done.',
+  'mmw.txFailed': '"{step}" did not succeed. Please check and try again.', 'mmw.txFail': 'The transaction was not sent. Please try again.',
+  'mmw.switchWallet': 'Switch your wallet to the funding address {a} to continue.',
+  'mmw.safeSend': 'Send to Safe ({n} steps in 1 transaction)', 'mmw.safeSent': 'Sent to Safe. After your signers confirm and execute it, tap "Refresh status".',
+  'mmw.safeFail': 'Could not send to Safe. Please try again.',
+  'mmw.safeBar': 'Using inside Safe: {a}', 'mmw.safeWrongChain': 'Please switch Safe to BNB Chain first.',
+  'mmw.openInSafe': 'Open in Safe (recommended)', 'mmw.openInSafeTip': 'Opens this page inside Safe. After you pick the pair, the approvals are bundled into one transaction.',
+  'mmw.contractManual': 'Execute each transaction below with your contract wallet.',
+  'mmw.download': 'Download Safe batch file', 'mmw.showParams': 'Show transaction parameters', 'mmw.refresh': 'Refresh status',
+  'mmw.chainDone': 'All on-chain approvals are done.', 'mmw.revokeDone': 'All approvals are revoked.', 'mmw.revokeNothing': 'There is nothing to revoke.',
+  'mmw.revokeEntry': 'Revoke approvals', 'mmw.back': 'Back',
+  'mmw.finishWait': 'Complete the on-chain approvals above first.',
+  'mmw.signOutside': 'This step needs a wallet signature. Open the link below in a new window with the wallet of any Safe signer.',
+  'mmw.openSignPage': 'Open the signing page', 'mmw.needSafeOwner': 'The connected wallet is not a signer of this Safe. Please switch to a signer\'s wallet.',
+  'mmw.needSigner': 'The connected wallet is not authorized by this address. Please use the signing wallet it authorized.',
+  'mmw.hostedPrice': 'Market-making price', 'mmw.hostedNote': 'This signature only confirms the settings. It costs no gas and does not move your funds.',
+  'mmw.hostedStart': 'Sign to start market making', 'mmw.hostedStarted': 'Market making is on. Quotes will appear on the book within a minute.',
+  'mmw.hostedOn': 'Market making is running.', 'mmw.hostedStop': 'Stop market making', 'mmw.hostedStopped': 'Market making has stopped.',
+  'mmw.hostedFail': 'That did not work. Please try again later.', 'mmw.signing': 'Please sign in your wallet…',
+  'mmw.keyHave': 'This address already has an API key.', 'mmw.keyManage': 'Manage API key',
+  'mmw.keyIntro': 'Your own bot needs an API key to quote. Platform market making does not.',
+  'mmw.stFail': 'Could not read this address right now. Please try again shortly.',
+  'mmw.f1d': 'Funds always stay in your own address; you only grant an allowance. The platform cannot withdraw, and you can revoke at any time.',
+  'mmw.f2t': 'Separate signing address', 'mmw.f2d': 'Authorization is done in your own wallet; a separate signing address can only quote.',
+  'mmw.f3t': 'Bounded risk', 'mmw.f3d': 'Trades only happen within your price range and allowance. Even a leaked signing wallet cannot cross those limits.',
+  'mmw.f4d': 'Professional teams can quote through the API with their own bot and keep full control of price and timing.',
+});
+
+Object.assign(I18N.zh, {
+  'mmw.s3': '交易对、价格区间和额度', 'mmw.s4': '选择做市策略', 'mmw.s5': '链上授权', 'mmw.s6strat': '开启做市', 'mmw.s6self': '领取 API Key',
+  'mmw.stratT': '平台做市策略', 'mmw.stratD': '不用写代码。从策略库里选一个策略，平台按策略在你设的价格区间和授权额度内报价。',
+  'mmw.selfD': '你用自己的程序通过 API 报价，可以跟任何价格源。需要指定一个签名钱包，并领取 API Key。',
+  'mmw.pairNone': '还没有上币完成的交易对，请先上币', 'mmw.live': '实时价格', 'mmw.liveLast': '最近成交价', 'mmw.liveBook': '盘口中间价', 'mmw.liveNone': '暂时读不到',
+  'mmw.lo': '最低价（USDT）', 'mmw.hi': '最高价（USDT）',
+  'mmw.rangeNeed': '请填写价格区间：做市只在最低价和最高价之间成交。签名钱包万一泄露，也不会在这个区间之外成交。',
+  'mmw.rangeTip': '做市只在这个区间内成交。价格走出区间后，可以随时在这里调整区间（链上签 1 笔）。',
+  'mmw.rangeBad': '最高价要大于最低价。', 'mmw.rangeOut': '当前价格 {p} 不在这个区间内，做市只会在区间一侧挂单。',
+  'mmw.stAgentStrat': '允许平台做市策略代你报价（到 {date}）', 'mmw.stRevokeStrat': '取消平台做市策略的报价授权',
+  'mmw.stBand': '设定价格区间（{lo} 到 {hi} USDT）', 'mmw.stBandChange': '调整价格区间为 {lo} 到 {hi} USDT',
+  'mmw.stratLoading': '正在读取策略…', 'mmw.stratPick': '请先选择一个做市策略。', 'mmw.stratOff': '平台做市策略暂未开放，请稍后再试。',
+  'mmw.paramRange': '可填 {min} 到 {max}。', 'mmw.paramBad': '「{name}」需要填 {min} 到 {max} 之间的数。',
+  'mmw.stratNote': '签名只是确认策略和参数，不花 gas，也不会动你的资金。', 'mmw.stratStart': '签名开启做市', 'mmw.stratUpdate': '签名更新策略',
+  'mmw.stratStop': '停止做市', 'mmw.stratStarted': '做市已开启，挂单会在一分钟内出现。', 'mmw.stratStopped': '做市已停止，挂单会在一分钟内撤下。',
+  'mmw.stratFail': '没有成功，请稍后重试。',
+  'mmw.runStrat': '当前策略', 'mmw.runState': '运行状态', 'mmw.runOrders': '在挂单', 'mmw.runOrdersV': '卖 {a} 笔 · 买 {b} 笔', 'mmw.runMid': '策略用的价格',
+  'mmw.outHint': '价格已经走出你设的区间，只能在区间一侧挂单。可以在上面改价格区间，再在第 5 步签名调整。',
+  'mmw.rs.ok': '运行中', 'mmw.rs.out_of_range': '价格超出区间', 'mmw.rs.no_band': '还没设价格区间', 'mmw.rs.no_funds': '可用资金为 0',
+  'mmw.rs.no_price': '暂时取不到价格', 'mmw.rs.price_jump': '价格大幅波动，确认中', 'mmw.rs.thin': '资金不够挂出最小金额的单',
+  'mmw.rs.rejected': '报价被拒绝', 'mmw.rs.bad_params': '参数不对，请重新设置', 'mmw.rs.not_listed': '交易对还没上币完成', 'mmw.rs.starting': '正在启动',
+});
+Object.assign(I18N.en, {
+  'mmw.s3': 'Pair, price range and allowances', 'mmw.s4': 'Choose a strategy', 'mmw.s5': 'On-chain approvals', 'mmw.s6strat': 'Start market making', 'mmw.s6self': 'Get an API key',
+  'mmw.stratT': 'Platform strategies', 'mmw.stratD': 'No code needed. Pick a strategy and the platform quotes for you within your price range and allowance.',
+  'mmw.selfD': 'Your bot quotes through the API and can follow any price source. You choose a signing wallet and get an API key.',
+  'mmw.pairNone': 'No listed pairs yet. Please list the token first', 'mmw.live': 'Current price', 'mmw.liveLast': 'last trade', 'mmw.liveBook': 'order book mid', 'mmw.liveNone': 'Not available right now',
+  'mmw.lo': 'Lowest price (USDT)', 'mmw.hi': 'Highest price (USDT)',
+  'mmw.rangeNeed': 'Enter a price range. Market making only trades between the lowest and highest price, so even a leaked signing wallet cannot trade outside it.',
+  'mmw.rangeTip': 'Market making only trades inside this range. If the price leaves it, you can adjust the range here at any time (one on-chain transaction).',
+  'mmw.rangeBad': 'The highest price must be above the lowest price.', 'mmw.rangeOut': 'The current price {p} is outside this range, so orders will only be placed on one side.',
+  'mmw.stAgentStrat': 'Let platform strategies quote for you (until {date})', 'mmw.stRevokeStrat': 'Remove the platform strategies\' quoting permission',
+  'mmw.stBand': 'Set the price range ({lo} to {hi} USDT)', 'mmw.stBandChange': 'Change the price range to {lo} to {hi} USDT',
+  'mmw.stratLoading': 'Loading strategies…', 'mmw.stratPick': 'Please choose a strategy first.', 'mmw.stratOff': 'Platform strategies are not available yet. Please try again later.',
+  'mmw.paramRange': 'Allowed: {min} to {max}.', 'mmw.paramBad': '"{name}" must be a number between {min} and {max}.',
+  'mmw.stratNote': 'This signature only confirms the strategy and its settings. It costs no gas and does not move your funds.', 'mmw.stratStart': 'Sign to start', 'mmw.stratUpdate': 'Sign to update the strategy',
+  'mmw.stratStop': 'Stop market making', 'mmw.stratStarted': 'Market making is on. Orders will appear within a minute.', 'mmw.stratStopped': 'Market making has stopped. Orders will be removed within a minute.',
+  'mmw.stratFail': 'That did not work. Please try again later.',
+  'mmw.runStrat': 'Strategy', 'mmw.runState': 'Status', 'mmw.runOrders': 'Open orders', 'mmw.runOrdersV': '{a} sell · {b} buy', 'mmw.runMid': 'Price used',
+  'mmw.outHint': 'The price has left your range, so orders can only sit on one side. Change the range above, then sign the update in step 5.',
+  'mmw.rs.ok': 'Running', 'mmw.rs.out_of_range': 'Price outside range', 'mmw.rs.no_band': 'No price range set', 'mmw.rs.no_funds': 'No funds available',
+  'mmw.rs.no_price': 'Price unavailable', 'mmw.rs.price_jump': 'Large price move, confirming', 'mmw.rs.thin': 'Funds too small for minimum order size',
+  'mmw.rs.rejected': 'Quotes rejected', 'mmw.rs.bad_params': 'Invalid settings, please set again', 'mmw.rs.not_listed': 'Pair not fully listed yet', 'mmw.rs.starting': 'Starting',
+});
+
+Object.assign(I18N.zh, {
+  "mmw.tabAuth": "① 授权签名",
+  "mmw.tabKey2": "② 获取 API Key",
+  "mmw.heroSub2": "资金留在你自己的钱包或多签里，只授权额度。两步接入：先授权签名，再获取 API Key，用自己的程序报价。",
+  "mmw.max": "全部",
+  "mmw.signerTipEoa": "选填。你的做市程序用哪个钱包签报价：不填就用资金地址自己签；建议另用一个只放少量 BNB 的新钱包，它只能签报价，不能转走资金。",
+  "mmw.signerTipContract": "必填。Safe 和合约钱包不能直接签报价，需要指定一个普通钱包替它签。它只能签报价，不能转走资金。",
+  "mmw.signerBad": "签名钱包地址格式不对。",
+  "mmw.amtOver": "授权的 {sym} 超过了钱包余额，最多可授权 {n}。",
+  "mmw.s6next": "下一步：获取 API Key",
+  "mmw.authDone": "授权签名已完成。",
+  "mmw.keyNextSelf": "下一步：用资金地址 {a} 连接钱包，到「获取 API Key」签一次名领取（不花 gas）。",
+  "mmw.keyNextAgent": "下一步：用签名钱包 {a} 连接钱包，到「获取 API Key」签一次名领取（不花 gas，不需要多签）。",
+  "mmw.keyGo": "去获取 API Key",
+  "mmw.keyIntro2": "做市程序报价时带上 API Key。领取不花 gas，只需要签一次名。",
+  "mmw.signBatch": "一次签名完成全部 {n} 项",
+  "mmw.batchSlow": "钱包还没有返回结果，请稍后点「刷新状态」查看。",
+  "mmw.batchFailed": "这批授权没有全部成功，请点「刷新状态」查看哪一项还没完成，再重试。",
+  "mmw.batchUnsupported": "你的钱包不支持一次签名多笔，已改为逐笔签名。",
+  "mmx.kWho": "由谁签名领取",
+  "mmx.kSelfT": "资金地址自己领",
+  "mmx.kSelfD": "当前连接的钱包就是资金地址，用它签名领取。",
+  "mmx.kAgentT": "授权地址代领",
+  "mmx.kAgentD": "资金地址已在「授权签名」里授权了一个签名钱包，用这个签名钱包签名领取，不需要多签。",
+  "mmx.kGoAuth": "去「授权签名」",
+  "mmx.kSelfOk": "当前钱包可以创建 API Key。",
+  "mmx.kSelfNo": "当前钱包不是资金地址。请在钱包里切换到 {a}，或改用「授权地址代领」。",
+  "mmx.kAgentIsMaker": "当前钱包就是资金地址本身，请选「资金地址自己领」。",
+  "mmx.kAgentOk": "当前钱包已被资金地址授权为签名钱包（到 {date}），可以签名领取。",
+  "mmx.kAgentNo": "当前钱包还没有被这个资金地址授权。请先在「授权签名」里把它设为签名钱包，或换成已授权的钱包。",
+  "mmx.kAgentExpect": "授权签名里填的签名钱包是 {a}，请切换到这个钱包。",
+});
+Object.assign(I18N.en, {
+  "mmw.tabAuth": "1. Authorize",
+  "mmw.tabKey2": "2. Get API key",
+  "mmw.heroSub2": "Your funds stay in your own wallet or multisig; you only grant an allowance. Two steps: authorize, then get an API key and quote with your own bot.",
+  "mmw.max": "Max",
+  "mmw.signerTipEoa": "Optional. The wallet your bot uses to sign quotes. Leave empty to sign with the funding address itself; a fresh wallet with a little BNB is recommended. It can only sign quotes, not move funds.",
+  "mmw.signerTipContract": "Required. A Safe or contract wallet cannot sign quotes itself, so choose a regular wallet to sign for it. It can only sign quotes, not move funds.",
+  "mmw.signerBad": "The signing wallet address is not valid.",
+  "mmw.amtOver": "The {sym} allowance is more than your wallet balance. You can approve at most {n}.",
+  "mmw.s6next": "Next: get an API key",
+  "mmw.authDone": "Authorization is complete.",
+  "mmw.keyNextSelf": "Next: connect the funding address {a} and sign once under \"Get API key\" (no gas).",
+  "mmw.keyNextAgent": "Next: connect the signing wallet {a} and sign once under \"Get API key\" (no gas, no multisig).",
+  "mmw.keyGo": "Get API key",
+  "mmw.keyIntro2": "Your bot sends this API key with its quotes. Getting it costs no gas and takes one signature.",
+  "mmw.signBatch": "Sign all {n} steps at once",
+  "mmw.batchSlow": "Your wallet has not returned a result yet. Tap \"Refresh status\" shortly to check.",
+  "mmw.batchFailed": "Not every step in the batch succeeded. Tap \"Refresh status\" to see what is left, then try again.",
+  "mmw.batchUnsupported": "Your wallet cannot sign several transactions at once, so you will sign them one by one.",
+  "mmx.kWho": "Who signs to get the key",
+  "mmx.kSelfT": "Funding address itself",
+  "mmx.kSelfD": "The connected wallet is the funding address and signs for the key.",
+  "mmx.kAgentT": "Authorized signing wallet",
+  "mmx.kAgentD": "The funding address has authorized a signing wallet under \"Authorize\". That wallet signs for the key, with no multisig needed.",
+  "mmx.kGoAuth": "Go to \"Authorize\"",
+  "mmx.kSelfOk": "This wallet can create an API key.",
+  "mmx.kSelfNo": "The connected wallet is not the funding address. Switch to {a} in your wallet, or choose \"Authorized signing wallet\".",
+  "mmx.kAgentIsMaker": "The connected wallet is the funding address itself. Choose \"Funding address itself\".",
+  "mmx.kAgentOk": "The connected wallet is authorized as a signing wallet (until {date}). You can sign for the key.",
+  "mmx.kAgentNo": "The connected wallet is not authorized by this funding address yet. Set it as the signing wallet under \"Authorize\" first, or switch to an authorized wallet.",
+  "mmx.kAgentExpect": "The signing wallet set under \"Authorize\" is {a}. Please switch to that wallet.",
+});
+
+Object.assign(I18N.zh, {
+  "mmc.heroSub": "资金留在你自己的钱包里，只授权额度。连接钱包、点一下授权，再领取 API Key，就可以用自己的程序报价。",
+  "mmc.f1t": "配置授权",
+  "mmc.f1d": "连接做市钱包，填好授权额度，点「一键授权」，在钱包里依次确认即可。如果想用另一个地址签报价，再填它的地址和价格区间。",
+  "mmc.f2t": "私钥地址领取 API Key",
+  "mmc.f2d": "用签报价的私钥地址连接钱包，签一次名领取（不花 gas）。资金地址本身就是签报价的地址时，用它领取即可。",
+  "mmc.genTitle": "① 授权挂单地址",
+  "mmc.genIntro": "把替你签报价的钱包（挂单地址）授权给做市钱包，并为交易对设好价格带：挂单地址签的报价只在价格带内成交。挂单地址只能签报价，动不了资金。做市资金的授权请到「项目方中心 · 资金授权」里设置。",
+  "mmc.maker": "做市钱包（当前连接的钱包，下面领取 API Key 也用它）",
+  "mmc.keyMaker": "资金地址",
+  "mmc.keyMakerHint": "资金地址在上面「① 配置授权」里填写，两处共用同一个地址。",
+  "mmc.signer": "挂单地址（替你签报价的钱包）",
+  "mmc.signerTip": "建议用只放少量 BNB 的新钱包当挂单地址：它只能签报价，不能转走资金。可以授权多个挂单地址，每个单独设有效期。",
+  "mmc.days": "签报价地址的授权有效期（天）",
+  "mmc.check": "查询当前授权状态",
+  "mmc.copyAll": "复制全部调用（JSON）",
+  "mmc.copied": "已复制",
+  "mmc.revokeTitle": "撤销授权的调用",
+  "mmc.keyTitle": "② 私钥地址领取 API Key",
+  "mmc.keyConnect": "请用签报价的私钥地址连接钱包，再领取或管理 API Key。",
+  "mmc.feat2": "授权在你自己的钱包里完成；另指定的签报价地址只能报价，动不了资金。",
+  "mmc.rvBase": "{sym} 授权额度归零",
+  "mmc.rvQuote": "USDT 授权额度归零",
+  "mmc.rvBaseD": "把授权额度设为 0，结算合约就不能再从资金地址划走这个币。",
+  "mmc.rvAgent": "取消签报价地址",
+  "mmc.rvAgentD": "这个私钥地址签的报价立即全部作废，之后签的也不能成交。",
+  "mmc.aSettler": "结算合约地址（SignedQuoteSettler）",
+  "mmc.aZero": "0 = 取消授权",
+  "mmc.aSigner": "签报价的私钥地址",
+  "mmc.aExpiry0": "0 = 立即撤销",
+  "mmc.cBase": "授权代币 {sym}",
+  "mmc.cQuote": "授权 USDT",
+  "mmc.cBaseD": "允许结算合约在成交时从资金地址划走最多这么多。只授权打算用来做市的数量，资金一直留在资金地址里。",
+  "mmc.aAmount": "{n} {sym}，按 {d} 位小数换算成最小单位",
+  "mmc.cCustody": "改为「资金留在自己地址」",
+  "mmc.cCustodyD": "成交时直接从资金地址按授权额度划转。注意：这一项对资金地址的所有交易对生效，执行后它之前签过的报价全部作废。",
+  "mmc.aMode": "1 = 资金留在自己地址（0 = 存入做市金库）",
+  "mmc.cAgent": "指定签报价的私钥地址",
+  "mmc.cAgentD": "允许这个私钥地址替资金地址签报价。它只能签报价，不能转走资金；到期后自动失效，可随时用撤销调用取消。",
+  "mmc.aExpiry": "到期时间（Unix 秒）：{date}",
+  "mmc.cBand": "设定价格区间",
+  "mmc.cBandD": "私钥地址代签的报价只在这个区间内成交，私钥泄露也不会按离谱的价格成交。链上用分数表示价格（分子 / 分母，按代币和 USDT 的最小单位），已按你填的价格算好。",
+  "mmc.aPair": "交易对编号",
+  "mmc.aMin": "最低价 {p} USDT",
+  "mmc.aMax": "最高价 {p} USDT",
+  "mmc.kTo": "调用合约",
+  "mmc.kFn": "函数",
+  "mmc.kData": "调用数据（data）",
+  "mmc.noAgentTip": "没有填另一个签报价的地址，就由当前钱包自己签报价，不需要设置价格区间。",
+  "mmc.rangeNeed": "请填写价格区间：私钥地址代签的报价只在这个区间内成交。",
+  "mmc.pickPair": "请先选择交易对。",
+  "mmc.callsTitle": "需要调用 {n} 次，按顺序执行（Safe 可以用批量文件一次执行）：",
+  "mmc.revokeIntro": "停止做市或更换签报价地址时，按需执行下面的调用。",
+  "mmc.makerNeed": "请先连接钱包。",
+  "mk.title": "API 管理", "mk.docs": "API 文档", "mk.tabCreate": "创建 API Key", "mk.tabKeys": "我的 API Key",
+  "mk.createTitle": "② 创建 API Key", "mk.connectCreate": "连接钱包后创建 API Key。", "mk.connectKeys": "连接钱包后查看和管理你的 API Key。",
+  "mk.createBtn": "签名并创建 API Key", "mk.createReplaceBtn": "签名并创建新 Key（替换旧的）",
+  "mk.hasKeyNote": "这个钱包已经有一个 API Key。再创建会替换掉旧的，旧 Key 立即失效。只想改 IP 白名单或名称，请到「我的 API Key」里编辑。",
+  "mk.empty": "这个钱包还没有 API Key。", "mk.goCreate": "去创建",
+  "mk.keyOf": "我的 API Key", "mk.noName": "未命名", "mk.viewBtn": "签名查看详情", "mk.editBtn": "编辑", "mk.regenBtn": "重新生成", "mk.deleteBtn": "删除",
+  "mk.lockedTip": "为了保护你的服务器信息，名称、IP 白名单等详情要用钱包签名一次才能查看，不花 gas。",
+  "mk.needView": "签名后可见", "mk.never": "还没有用过",
+  "mk.kKey": "API Key", "mk.keyOnce": "只在创建时显示一次", "mk.kMaker": "做市地址", "mk.kPerm": "权限", "mk.permVal": "提交做市报价（不能提现、不能转账）",
+  "mk.kIps": "IP 白名单", "mk.kEmail": "联系邮箱", "mk.kCreated": "创建时间", "mk.kSeen": "最近使用",
+  "mk.editTitle": "编辑 API Key", "mk.saveBtn": "签名并保存", "mk.cancelBtn": "取消",
+  "mk.saved": "已保存，新的设置立即生效，Key 不变。", "mk.saveFail": "保存没有成功，请稍后再试。", "mk.viewFail": "没能读取 Key 详情，请稍后再试。",
+  "mk.badEmail": "邮箱格式不对，请检查一下，或者留空。",
+  "mk.regenTitle": "重新生成 API Key", "mk.regenText": "重新生成后，旧 Key 立即失效，用旧 Key 提交的报价也会被清掉。新 Key 只显示一次，请准备好马上保存。名称、邮箱和 IP 白名单保持不变。", "mk.regenOk": "确认重新生成", "mk.regenDone": "已生成新的 API Key，旧 Key 已失效。",
+  "mk.delTitle": "删除 API Key", "mk.delText": "删除后这把 Key 立即失效，用它提交的报价也会被清掉。之后需要时可以重新创建。", "mk.delOk": "确认删除", "mk.deleted": "API Key 已删除。", "mk.delFail": "删除没有成功，请稍后再试。",
+  "mk.newKeyTitle": "你的新 API Key", "mk.savedKey": "我已保存好",
+  "pc.firstTime": "首次设置需要在钱包里多确认一次。",
+  "pc.stMode": "请在钱包里确认开启钱包授权做市（只需要一次）…",
+  "pc.sub": "上币、给做市资金授权、开启托管做市，三步都在这里。",
+  "pc.listQ": "要上哪个币？",
+  "pc.tokenPh": "粘贴代币合约地址 0x…",
+  "pc.pickMine": "从我的钱包里选",
+  "pc.listHint": "上币不需要准备做市资金；开启做市后，交易对才会出现在行情里。",
+  "pc.needToken": "请先粘贴代币合约地址。",
+  "pc.fRef": "参考价",
+  "pc.fDepth": "PancakeSwap 深度",
+  "pc.fDec": "精度",
+  "pc.noRefShort": "暂无",
+  "pc.bListed": "已上币",
+  "pc.bNotListed": "未上币",
+  "pc.edit": "修改",
+  "pc.priceAuto": "按 PancakeSwap 价格 {p} USDT 设定价格最小变动单位",
+  "pc.priceNeedNote": "PancakeSwap 上没有这个币的价格，请填一个大致的当前价格，用来设定价格最小变动单位（不是开盘价）。",
+  "pc.moreTitle": "完善币种资料",
+  "pc.moreHint": "选填，上币后也可以在资料页补充",
+  "pc.descPh": "这个币是做什么的",
+  "pc.links": "链接",
+  "pc.linkWeb": "官网",
+  "pc.listBtnFee": "上币 · 支付 {f} BNB",
+  "pc.feeNote": "上币费 {f} BNB，另需少量 BNB 付网络手续费。钱包会先弹出建交易对，再弹出签名保存资料。",
+  "pc.feeNoteFree": "上币免费，只需少量 BNB 付网络手续费。",
+  "pc.s1": "在钱包里确认建交易对",
+  "pc.s2": "等交易对同步上线",
+  "pc.s3": "签名保存名称和 logo",
+  "pc.listedId": "交易对编号 #{id}",
+  "pc.nextFund": "下一步：授权做市资金",
+  "pc.fundEmptyTitle": "做市资金额度",
+  "pc.fundEmptyText": "连接项目方的钱包，查看和调整给交易合约的做市额度。",
+  "pc.hostEmptyTitle": "托管做市",
+  "pc.hostEmptyText": "连接项目方的钱包，让平台机器人按你的策略和预算自动挂单。",
+  "pc.fundTitle": "做市资金额度",
+  "pc.fundSub": "资金一直在你的钱包里，只给交易合约一个可以动用的额度。",
+  "pc.legacyShort": "不再用于挂单，可以提回钱包",
+  "pc.hostTitle": "交易对",
+  "pc.hostSub": "平台机器人只能挂单，动不了你的钱，随时可以暂停或停止。",
+  "pc.usedBy": "用于 {p}",
+  "pc.usedByN": "{n} 个交易对共用",
+  "pc.notApproved": "还没有授权",
+  "pc.setAllow": "设置额度",
+  "pc.adjust": "调整额度",
+  "pc.zeroHint": "给交易合约授权一个额度后，做市才能用这个币挂单。",
+  "pc.barTip": "深色：挂单占用；浅色：还可以用",
+  "pc.newAllow": "新的授权额度（替换原额度）",
+  "pc.fillBudget": "各交易对预算之和 {n}",
+  "pc.fillWallet": "钱包全部余额",
+  "pc.cancel": "取消",
+  "pc.until": "有效期到 {t}",
+  "pc.hostOkShort": "已授权平台托管",
+  "pc.allPaused": "全部报价已暂停",
+  "pc.pauseAll": "暂停全部报价",
+  "pc.hostB1": "平台机器人只能按你的设置挂单，转不走你的钱。",
+  "pc.hostB2": "授权一次，这个钱包的所有交易对都能用。",
+  "pc.hostB3": "随时可以暂停、停止，或者撤销授权。",
+  "pc.allPausedMsg": "已暂停全部报价。",
+  "pc.allResumedMsg": "已恢复报价。",
+  "pc.noCapShort": "不设上限",
+  "pc.kAllocShort": "当前可用",
+  "pc.budgetOf": "{sym} 预算剩余",
+  "pc.srcBinanceShort": "币安价格",
+  "pc.srcOkxShort": "OKX 价格",
+  "pc.srcFixedShort": "固定开盘价",
+  "pc.bAttention": "需要处理",
+  "pc.notStarted": "还没开启托管",
+  "pc.resume": "恢复",
+  "pc.editBtn": "编辑",
+  "pc.setupBtn": "开启托管",
+  "pc.sd.auto": "按预算自动决定挂几档、铺多宽，新币首选",
+  "pc.sd.spread": "贴着实时价格两边挂单，适合主流币",
+  "pc.sd.grid": "在你设的价格区间里均匀挂单，适合震荡行情",
+  "pc.fixedPricePh": "开盘价格",
+  "pc.budget": "预算",
+  "pc.advanced": "高级参数",
+  "pc.advancedHint": "默认值就能用，一般不用改",
+  "mmc.needSigner": "请填写要授权的挂单地址（替你签报价的钱包），不能和做市钱包相同。",
+  "pc.title": "项目方中心",
+  "pc.toMm": "自有机器人与 API Key",
+  "pc.tabList": "① 上币",
+  "pc.tabFund": "② 资金授权",
+  "pc.tabHost": "③ 托管做市",
+  "pc.listIntro": "填代币合约地址，付上币费，一笔交易就能上链建交易对。上币不需要准备做市资金；开启做市后，交易对才会出现在行情里。",
+  "pc.fundIntro": "做市资金一直留在你自己的钱包里，只给交易合约一个可以动用的额度。成交时直接从钱包划扣，随时可以调低或撤销。",
+  "pc.hostIntro": "授权平台托管后，平台机器人按你给每个交易对选的策略和预算挂单。机器人只能挂单，动不了你的钱；随时可以暂停或停止。",
+  "pc.needWallet": "请先连接钱包。",
+  "pc.loading": "正在读取…",
+  "pc.loadFail": "暂时读不到数据，请稍后再试。",
+  "pc.needSign": "为了保护你的做市数据，查看前需要用钱包签名一次（不花 gas），24 小时内不用再签。",
+  "pc.signBtn": "签名查看",
+  "pc.signRejected": "你在钱包里取消了签名。",
+  "pc.sessFail": "签名没有成功，请稍后再试。",
+  "pc.badToken": "请输入正确的代币合约地址（0x 开头，共 42 位）。",
+  "pc.isQuote": "USDT 是计价币，不能作为上币的代币。",
+  "pc.notToken": "没有读到这个合约的代币信息，请确认地址是 BNB Chain 上的代币合约。",
+  "pc.exists": "{p} 已经上过了（#{id}），可以直接授权资金、开启做市。",
+  "pc.goFund": "去资金授权",
+  "pc.goHost": "去托管做市",
+  "pc.name": "显示名称",
+  "pc.logo": "Logo",
+  "pc.logoUp": "更换 logo",
+  "pc.logoNote": "已自动找到公开代币库的 logo，也可以自己上传（会自动裁成正方形）。",
+  "pc.logoNone": "公开代币库里没有这个币的 logo，建议上传一张。",
+  "pc.logoMine": "已使用你上传的 logo。",
+  "pc.desc": "一句话介绍",
+  "pc.web": "官网（选填）",
+  "pc.x": "X / Twitter（选填）",
+  "pc.tg": "Telegram（选填）",
+  "pc.price": "当前价格",
+  "pc.priceNote": "只用来设定价格最小变动单位，不是开盘价。",
+  "pc.priceFromPcs": "已按 PancakeSwap 上的价格自动填入，只用来确定价格的最小变动单位。",
+  "pc.fee": "上币费",
+  "pc.free": "免费",
+  "pc.listBtn": "上币",
+  "pc.needPrice": "请填写当前价格。",
+  "pc.needName": "请填写名称。",
+  "pc.stCreating": "正在上链建交易对，请在钱包里确认…",
+  "pc.stConfirming": "已提交，正在等待链上确认…",
+  "pc.stIndexing": "正在等交易对同步上线…",
+  "pc.stMeta": "请在钱包里签名，保存名称和 logo…",
+  "pc.metaRejected": "你取消了资料签名，名称和 logo 没有保存，可以之后在币种资料页补上。",
+  "pc.listed": "{s} 上币成功",
+  "pc.listedNext": "开启做市后，交易对才会出现在行情里。先给做市资金授权一个额度，再到托管做市里选策略开启。",
+  "pc.listedNoMeta": "交易对已经建好，但名称和 logo 还没保存，可以在币种资料页补上。开启做市后，交易对才会出现在行情里。",
+  "pc.listFail": "上币没有成功，请稍后再试。",
+  "pc.modeOk": "当前是钱包授权模式：做市资金留在你的钱包里，只授权给交易合约。",
+  "pc.modeVaultTitle": "这个钱包还是金库模式",
+  "pc.modeVaultHint": "切换后，做市资金改为留在钱包里、只给交易合约授权；金库里的旧资金不再用于挂单，可以在下面提回钱包。这个设置对这个钱包的所有交易对生效。",
+  "pc.modeBtn": "切换为钱包授权模式",
+  "pc.modeDone": "已切换为钱包授权模式。",
+  "pc.stWallet": "请在钱包里确认…",
+  "pc.txFail": "操作没有成功，请稍后再试。",
+  "pc.kBal": "钱包余额",
+  "pc.kAllow": "当前授权额度",
+  "pc.kApproved": "本站授权总额",
+  "pc.kUsed": "授权后已使用",
+  "pc.kInQuotes": "挂单占用",
+  "pc.kAvail": "还可以用",
+  "pc.unlimited": "无限",
+  "pc.noNote": "没有在本站授权过",
+  "pc.wbnbNote": "BNB 需要换成 WBNB 才能做市，授权时会自动换",
+  "pc.sharedUsdt": "USDT 的授权额度由 {n} 个交易对共用：设了预算的交易对按预算用，没设预算的平分剩下的部分。",
+  "pc.budgetsList": "各交易对的预算：",
+  "pc.suggest": "建议 {n}（各交易对预算之和）",
+  "pc.amountPh": "输入授权数量",
+  "pc.approveBtn": "签名确认授权",
+  "pc.revokeBtn": "撤销授权",
+  "pc.overwrite": "授权是覆盖，不是累加：确认后，额度就是这里填的数。",
+  "pc.noTokens": "还没有需要授权的币。先上币，或在托管做市里添加交易对。",
+  "pc.needAmount": "请填写正确的数量。",
+  "pc.revokeAsk": "撤销后，这个币的做市挂单都会成交失败、很快从盘口消失。确定要撤销吗？",
+  "pc.stWrap": "钱包里的 WBNB 不够，正在把 BNB 换成 WBNB，请在钱包里确认…",
+  "pc.approved": "授权额度已更新。",
+  "pc.revoked": "已撤销授权。",
+  "pc.legacyTitle": "以前存入的做市资金",
+  "pc.legacyHint": "这些是以前存入的做市资金。现在做市资金都留在你自己的钱包里，这部分不再用于挂单，可以在这里提回钱包。",
+  "pc.forever": "永久",
+  "pc.hostOk": "已授权平台托管，有效期：{t}。",
+  "pc.hostRevoke": "撤销托管授权",
+  "pc.hostNo": "授权平台托管",
+  "pc.hostNoHint": "授权一次，这个钱包的所有交易对都能用平台托管。平台机器人只能挂单，转不走你的钱。",
+  "pc.hostBtn": "授权平台托管",
+  "pc.hostNeedMode": "开启托管前，请先在「资金授权」里把钱包切换为钱包授权模式。",
+  "pc.hostDown": "平台托管服务正在维护，暂时不能开启或修改托管，请稍后再试。",
+  "pc.hostAuthed": "已授权平台托管。",
+  "pc.hostRevokeAsk": "撤销后，平台机器人签的报价会全部失效，所有交易对的托管都会停止挂单。确定要撤销吗？",
+  "pc.hostRevoked": "已撤销平台托管授权。",
+  "pc.noPairs": "还没有交易对。先在「上币」里上一个币，或在下面添加交易对。",
+  "pc.addPick": "选择一个交易对",
+  "pc.addPair": "添加交易对",
+  "pc.bNone": "未开启",
+  "pc.bOn": "运行中",
+  "pc.bPaused": "已暂停",
+  "pc.kStatus": "当前状态",
+  "pc.kTraded": "已成交",
+  "pc.tradedVal": "卖出 {sold} {sym}，买入 {bought} {sym}",
+  "pc.kQuoteFlow": "USDT 进出",
+  "pc.quoteFlowVal": "花费 {spent}，收到 {recv}",
+  "pc.kLeft": "预算剩余",
+  "pc.noCap": "不设上限",
+  "pc.kAlloc": "分到的可用额度",
+  "pc.strategy": "挂单策略",
+  "pc.priceSrc": "价格来源",
+  "pc.srcBinance": "币安实时价格",
+  "pc.srcOkx": "OKX 实时价格",
+  "pc.srcFixed": "固定开盘价（跟随本站成交）",
+  "pc.symbol": "币种代码",
+  "pc.fixedPrice": "开盘价格（USDT）",
+  "pc.srcExtTip": "主流币建议用外部交易所价格，价格跟着市场走，不容易被套利。一家取不到时会自动换另一家。",
+  "pc.srcFixedTip": "适合外部交易所没有的新币：先按开盘价挂单，之后跟随本站的真实成交价，小单拉不动价格。",
+  "pc.budgetBase": "{sym} 预算",
+  "pc.budgetQuote": "USDT 预算",
+  "pc.noCapPh": "不填表示不设上限",
+  "pc.budgetHint": "预算是这个交易对最多能动用的数量：卖出会减少、买入会增加。不填表示不设上限，和其它没设预算的交易对平分授权额度。",
+  "pc.start": "签名并开启托管",
+  "pc.save": "签名并保存",
+  "pc.saveResume": "签名并恢复",
+  "pc.pause": "暂停",
+  "pc.stop": "停止托管",
+  "pc.stSign": "请在钱包里签名…",
+  "pc.stSubmit": "正在提交…",
+  "pc.hostFail": "没有保存成功，请稍后再试。",
+  "pc.hostSaved": "托管设置已保存，机器人会在几秒内按新设置挂单。",
+  "pc.hostPausedMsg": "已暂停托管，挂单会在几秒内撤掉。",
+  "pc.stopAsk": "停止后，这个交易对的托管挂单会全部撤掉。确定要停止吗？",
+  "pc.stopped": "已停止托管。",
+  "pc.needStrategy": "请选择挂单策略。",
+  "pc.badParam": "请正确填写「{p}」。",
+  "pc.needSymbol": "请填写外部交易所的币种代码，例如 BNB。",
+  "pc.needFixed": "请填写开盘价格。",
+  "pc.badBudget": "预算数量填得不对，请检查一下。",
+  "pc.stNone": "还没有开启托管",
+  "pc.stPaused": "已暂停",
+  "pc.stStarting": "正在启动，几秒后开始挂单",
+  "pc.hs.ok": "正常挂单中（{n} 档）",
+  "pc.hs.no_funds": "可用额度是 0：请在资金授权里授权，或检查钱包余额",
+  "pc.hs.thin": "资金太少，按当前设置挂不出单",
+  "pc.hs.rejected": "报价被拒绝",
+  "pc.hs.price_jump": "价格突然大幅变化，正在确认",
+  "pc.hs.no_anchor": "暂时取不到外部价格",
+  "pc.hs.out_of_range": "当前价格不在网格区间内",
+  "pc.hs.maker_paused": "你暂停了全部报价",
+  "pc.hs.pair_paused": "交易对暂停交易中",
+  "pc.hs.paused": "平台暂停了托管做市",
+  "pc.hs.drift_limited": "价格一小时内变化太大，暂停挂单",
+  "pc.hs.rate_limited": "成交太快、亏损超限，暂停挂单",
+  "pc.hs.no_band": "缺少价格带，暂停挂单",
+  "pc.hs.no_cap": "没有设置托管额度，暂停挂单",
+  "mmc.authBtn": "一键授权", "mmc.revokeBtn": "撤销全部授权",
+  "mmc.stepsTip": "点「一键授权」后，钱包会依次弹出 {n} 笔确认：授权挂单地址、设置价格带。",
+  "mmc.amtNeed": "请填写要授权的代币数量或 USDT 数量。",
+  "mmc.stSigning": "第 {i}/{n} 步：{t}，请在钱包中确认…", "mmc.stConfirming": "第 {i}/{n} 步已发出，正在等待链上确认…",
+  "mmc.stReverted": "「{t}」这一步在链上没有成功，请重试。",
+  "mmc.authDone": "授权完成，已在链上生效。", "mmc.revokeDone": "已撤销授权。", "mmc.authFail": "授权没有完成，请检查钱包后重试。",
+  "mmc.sKind": "地址类型",
+  "mmc.sCustody": "资金模式",
+  "mmc.sAllowance": "钱包授权（资金留在自己钱包）",
+  "mmc.sVault": "还没有开始用钱包授权（第一次设置额度时会自动开启）",
+  "mmc.sBase": "{sym} 授权 / 余额",
+  "mmc.sQuote": "USDT 授权 / 余额",
+  "mmc.sSigner": "签报价地址",
+  "mmc.sUntil": "已授权，到 {d}",
+  "mmc.sNo": "未设置",
+  "mmc.sBand": "价格区间",
+  "mmc.sKey": "API Key",
+  "mmc.kSafeOwner": "当前钱包是这个 Safe 的签名人，可以签名领取。",
+  "mmc.kNo": "当前钱包不是做市钱包，也没有被它授权为签报价地址。请先在上面填写签报价地址并完成授权，或换用做市钱包。",
+});
+Object.assign(I18N.en, {
+  "mmc.heroSub": "Your funds stay in your own wallet and you only grant an allowance. Connect your wallet, authorize with one click, then get an API key and quote with your own bot.",
+  "mmc.f1t": "Authorize",
+  "mmc.f1d": "Connect your market-making wallet, enter the allowance amounts and tap \"Authorize\", then confirm each step in your wallet. If another address should sign your quotes, also enter its address and a price range.",
+  "mmc.f2t": "Get an API key with the signing address",
+  "mmc.f2d": "Connect the private-key address that signs your quotes and sign once (no gas). If the funding address signs its own quotes, use it.",
+  "mmc.genTitle": "1. Authorize a quoting address",
+  "mmc.genIntro": "Authorize the wallet that signs quotes for you (the quoting address) and set a price band for the pair: quotes signed by that address only fill inside the band. The quoting address can only sign quotes and cannot move funds. To authorize market-making funds, go to \"Project hub · Funding\".",
+  "mmc.maker": "Market-making wallet (the connected wallet; also used for the API Key below)",
+  "mmc.keyMaker": "Funding address",
+  "mmc.keyMakerHint": "Set the funding address in step 1 above. Both steps use the same address.",
+  "mmc.signer": "Quoting address (the wallet that signs quotes for you)",
+  "mmc.signerTip": "Use a fresh wallet with a little BNB as the quoting address: it can only sign quotes and cannot move funds. You can authorize several quoting addresses, each with its own expiry.",
+  "mmc.days": "Authorization period for the signing address (days)",
+  "mmc.check": "Check authorization status",
+  "mmc.copyAll": "Copy all calls (JSON)",
+  "mmc.copied": "Copied",
+  "mmc.revokeTitle": "Calls to revoke",
+  "mmc.keyTitle": "2. Get an API key with the signing address",
+  "mmc.keyConnect": "Connect the private-key address that signs your quotes to get or manage the API key.",
+  "mmc.feat2": "Authorization is done in your own wallet; a separate signing address can only quote and cannot move funds.",
+  "mmc.rvBase": "Set the {sym} allowance to zero",
+  "mmc.rvQuote": "Set the USDT allowance to zero",
+  "mmc.rvBaseD": "With a zero allowance the settlement contract can no longer move this token from the funding address.",
+  "mmc.rvAgent": "Remove the signing address",
+  "mmc.rvAgentD": "Every quote signed by this address is cancelled immediately, and new ones cannot trade.",
+  "mmc.aSettler": "Settlement contract (SignedQuoteSettler)",
+  "mmc.aZero": "0 = revoke",
+  "mmc.aSigner": "Private-key address that signs quotes",
+  "mmc.aExpiry0": "0 = revoke now",
+  "mmc.cBase": "Approve token {sym}",
+  "mmc.cQuote": "Approve USDT",
+  "mmc.cBaseD": "Lets the settlement contract move at most this amount from the funding address when trades fill. Approve only what you plan to use; funds stay in the funding address.",
+  "mmc.aAmount": "{n} {sym}, in smallest units ({d} decimals)",
+  "mmc.cCustody": "Switch to \"funds stay in my address\"",
+  "mmc.cCustodyD": "Fills are paid directly from the funding address within the allowance. Note: this applies to every pair of the funding address, and cancels every quote it signed before.",
+  "mmc.aMode": "1 = funds stay in my address (0 = market maker vault)",
+  "mmc.cAgent": "Set the signing address",
+  "mmc.cAgentD": "Lets this private-key address sign quotes for the funding address. It can only sign quotes, not move funds. It expires automatically and can be revoked at any time.",
+  "mmc.aExpiry": "Expiry (Unix seconds): {date}",
+  "mmc.cBand": "Set the price range",
+  "mmc.cBandD": "Quotes signed by the signing address only fill inside this range, so a leaked key cannot trade at absurd prices. On chain the price is a fraction (numerator / denominator in the smallest units of the token and USDT), already computed from your input.",
+  "mmc.aPair": "Pair ID",
+  "mmc.aMin": "Lowest price {p} USDT",
+  "mmc.aMax": "Highest price {p} USDT",
+  "mmc.kTo": "Contract",
+  "mmc.kFn": "Function",
+  "mmc.kData": "Call data",
+  "mmc.noAgentTip": "No separate signing address, so this wallet signs its own quotes and no price range is needed.",
+  "mmc.rangeNeed": "Enter a price range: quotes signed by the signing address only fill inside it.",
+  "mmc.pickPair": "Please choose a pair first.",
+  "mmc.callsTitle": "{n} calls, executed in order (a Safe can run them all at once with the batch file):",
+  "mmc.revokeIntro": "Run these when you stop market making or change the signing address.",
+  "mmc.makerNeed": "Please connect your wallet first.",
+  "mk.title": "API management", "mk.docs": "API docs", "mk.tabCreate": "Create API key", "mk.tabKeys": "My API keys",
+  "mk.createTitle": "2. Create an API key", "mk.connectCreate": "Connect your wallet to create an API key.", "mk.connectKeys": "Connect your wallet to view and manage your API key.",
+  "mk.createBtn": "Sign and create API key", "mk.createReplaceBtn": "Sign and create a new key (replaces the old one)",
+  "mk.hasKeyNote": "This wallet already has an API key. Creating another one replaces it, and the old key stops working right away. To change only the IP whitelist or the name, edit it under \"My API keys\".",
+  "mk.empty": "This wallet does not have an API key yet.", "mk.goCreate": "Create one",
+  "mk.keyOf": "My API key", "mk.noName": "Unnamed", "mk.viewBtn": "Sign to view details", "mk.editBtn": "Edit", "mk.regenBtn": "Regenerate", "mk.deleteBtn": "Delete",
+  "mk.lockedTip": "To protect your server details, the name, IP whitelist and other details are shown only after you sign once with your wallet. No gas is needed.",
+  "mk.needView": "Visible after signing", "mk.never": "Not used yet",
+  "mk.kKey": "API key", "mk.keyOnce": "Shown only once, when created", "mk.kMaker": "Market-making address", "mk.kPerm": "Permissions", "mk.permVal": "Submit market-making quotes (no withdrawals, no transfers)",
+  "mk.kIps": "IP whitelist", "mk.kEmail": "Contact email", "mk.kCreated": "Created", "mk.kSeen": "Last used",
+  "mk.editTitle": "Edit API key", "mk.saveBtn": "Sign and save", "mk.cancelBtn": "Cancel",
+  "mk.saved": "Saved. The new settings take effect right away and the key stays the same.", "mk.saveFail": "Your changes were not saved. Please try again later.", "mk.viewFail": "We could not load your key details. Please try again later.",
+  "mk.badEmail": "That email address does not look right. Please check it, or leave it empty.",
+  "mk.regenTitle": "Regenerate API key", "mk.regenText": "After you regenerate, the old key stops working right away and quotes sent with it are cleared. The new key is shown only once, so be ready to save it. The name, email and IP whitelist stay the same.", "mk.regenOk": "Regenerate", "mk.regenDone": "A new API key has been created. The old key no longer works.",
+  "mk.delTitle": "Delete API key", "mk.delText": "Once deleted, this key stops working right away and quotes sent with it are cleared. You can create a new one whenever you need it.", "mk.delOk": "Delete", "mk.deleted": "Your API key has been deleted.", "mk.delFail": "The key was not deleted. Please try again later.",
+  "mk.newKeyTitle": "Your new API key", "mk.savedKey": "I have saved it",
+  "pc.firstTime": "The first time, your wallet asks for one extra confirmation.",
+  "pc.stMode": "Please confirm in your wallet to turn on wallet-allowance market making (one time only)…",
+  "pc.sub": "List a token, authorize market-making funds, and turn on hosted market making, all in one place.",
+  "pc.listQ": "Which token do you want to list?",
+  "pc.tokenPh": "Paste the token contract address 0x…",
+  "pc.pickMine": "Pick from my wallet",
+  "pc.listHint": "You do not need market-making funds to list. The pair shows up in Markets once market making is on.",
+  "pc.needToken": "Please paste the token contract address first.",
+  "pc.fRef": "Reference price",
+  "pc.fDepth": "PancakeSwap depth",
+  "pc.fDec": "Decimals",
+  "pc.noRefShort": "None",
+  "pc.bListed": "Listed",
+  "pc.bNotListed": "Not listed",
+  "pc.edit": "Change",
+  "pc.priceAuto": "The smallest price step is set from the PancakeSwap price of {p} USDT",
+  "pc.priceNeedNote": "PancakeSwap has no price for this token. Enter a rough current price; it only sets the smallest price step and is not the opening price.",
+  "pc.moreTitle": "Token details",
+  "pc.moreHint": "Optional; you can also add them after listing",
+  "pc.descPh": "What this token is for",
+  "pc.links": "Links",
+  "pc.linkWeb": "Website",
+  "pc.listBtnFee": "List token · pay {f} BNB",
+  "pc.feeNote": "The listing fee is {f} BNB, plus a little BNB for network fees. Your wallet asks you to create the pair first, then to sign to save the details.",
+  "pc.feeNoteFree": "Listing is free; you only need a little BNB for network fees.",
+  "pc.s1": "Confirm creating the pair in your wallet",
+  "pc.s2": "Wait for the pair to go live",
+  "pc.s3": "Sign to save the name and logo",
+  "pc.listedId": "Pair number #{id}",
+  "pc.nextFund": "Next: authorize market-making funds",
+  "pc.fundEmptyTitle": "Market-making allowance",
+  "pc.fundEmptyText": "Connect the project wallet to view and adjust the allowance the exchange contract can use for market making.",
+  "pc.hostEmptyTitle": "Hosted market making",
+  "pc.hostEmptyText": "Connect the project wallet so the platform bot can quote with your strategy and budget.",
+  "pc.fundTitle": "Market-making allowance",
+  "pc.fundSub": "Your funds stay in your wallet; the exchange contract only gets an allowance it can spend.",
+  "pc.legacyShort": "No longer used for quotes; withdraw to your wallet",
+  "pc.hostTitle": "Pairs",
+  "pc.hostSub": "The platform bot can only place quotes and cannot move your funds. You can pause or stop it at any time.",
+  "pc.usedBy": "Used by {p}",
+  "pc.usedByN": "Shared by {n} pairs",
+  "pc.notApproved": "Not approved yet",
+  "pc.setAllow": "Set allowance",
+  "pc.adjust": "Adjust",
+  "pc.zeroHint": "Give the exchange contract an allowance so market making can quote with this token.",
+  "pc.barTip": "Dark: in open quotes. Light: still available",
+  "pc.newAllow": "New allowance (replaces the current one)",
+  "pc.fillBudget": "Sum of pair budgets {n}",
+  "pc.fillWallet": "Whole wallet balance",
+  "pc.cancel": "Cancel",
+  "pc.until": "valid until {t}",
+  "pc.hostOkShort": "Platform hosting authorized",
+  "pc.allPaused": "All quotes paused",
+  "pc.pauseAll": "Pause all quotes",
+  "pc.hostB1": "The platform bot only quotes with your settings and cannot move your funds.",
+  "pc.hostB2": "Authorize once and every pair of this wallet can use it.",
+  "pc.hostB3": "Pause, stop or revoke at any time.",
+  "pc.allPausedMsg": "All quotes paused.",
+  "pc.allResumedMsg": "Quoting resumed.",
+  "pc.noCapShort": "No limit",
+  "pc.kAllocShort": "available now",
+  "pc.budgetOf": "{sym} budget left",
+  "pc.srcBinanceShort": "Binance price",
+  "pc.srcOkxShort": "OKX price",
+  "pc.srcFixedShort": "Fixed opening price",
+  "pc.bAttention": "Needs attention",
+  "pc.notStarted": "Hosting not started",
+  "pc.resume": "Resume",
+  "pc.editBtn": "Edit",
+  "pc.setupBtn": "Start hosting",
+  "pc.sd.auto": "Works out levels and width from the budget. Best for new tokens",
+  "pc.sd.spread": "Quotes both sides close to the live price. Suits major coins",
+  "pc.sd.grid": "Spreads orders evenly across your price range. Suits sideways markets",
+  "pc.fixedPricePh": "Opening price",
+  "pc.budget": "Budget",
+  "pc.advanced": "Advanced settings",
+  "pc.advancedHint": "The defaults work; usually no need to change",
+  "mmc.needSigner": "Enter the quoting address to authorize (the wallet that signs quotes for you). It must be different from the market-making wallet.",
+  "pc.title": "Project hub",
+  "pc.toMm": "Your own bots and API keys",
+  "pc.tabList": "1. List",
+  "pc.tabFund": "2. Funding",
+  "pc.tabHost": "3. Hosted market making",
+  "pc.listIntro": "Enter the token contract address and pay the listing fee to create the pair on-chain in one transaction. You do not need market-making funds to list. The pair shows up in Markets once market making is on.",
+  "pc.fundIntro": "Your market-making funds stay in your own wallet. You only give the exchange contract an allowance it can spend; fills are taken straight from your wallet, and you can lower or revoke the allowance at any time.",
+  "pc.hostIntro": "Once you authorize platform hosting, the platform bot quotes each pair with the strategy and budget you choose. The bot can only place quotes and cannot move your funds. You can pause or stop it at any time.",
+  "pc.needWallet": "Please connect your wallet first.",
+  "pc.loading": "Loading…",
+  "pc.loadFail": "We could not load this right now. Please try again later.",
+  "pc.needSign": "To protect your market-making data, sign once with your wallet to view it (no gas). You will not need to sign again for 24 hours.",
+  "pc.signBtn": "Sign to view",
+  "pc.signRejected": "You cancelled the signature in your wallet.",
+  "pc.sessFail": "The signature did not go through. Please try again later.",
+  "pc.badToken": "Enter a valid token contract address (starts with 0x, 42 characters).",
+  "pc.isQuote": "USDT is the quote currency and cannot be listed as a token.",
+  "pc.notToken": "We could not read token details for this contract. Please make sure it is a token contract on BNB Chain.",
+  "pc.exists": "{p} is already listed (#{id}). You can go straight to funding and market making.",
+  "pc.goFund": "Go to funding",
+  "pc.goHost": "Go to hosted market making",
+  "pc.name": "Display name",
+  "pc.logo": "Logo",
+  "pc.logoUp": "Change logo",
+  "pc.logoNote": "We found a logo in the public token lists. You can also upload your own; it will be cropped to a square.",
+  "pc.logoNone": "The public token lists have no logo for this token. We recommend uploading one.",
+  "pc.logoMine": "Using the logo you uploaded.",
+  "pc.desc": "One-line description",
+  "pc.web": "Website (optional)",
+  "pc.x": "X / Twitter (optional)",
+  "pc.tg": "Telegram (optional)",
+  "pc.price": "Current price",
+  "pc.priceNote": "Only sets the smallest price step; it is not the opening price.",
+  "pc.priceFromPcs": "Filled in from the PancakeSwap price. It is only used to set the smallest price step.",
+  "pc.fee": "Listing fee",
+  "pc.free": "Free",
+  "pc.listBtn": "List token",
+  "pc.needPrice": "Please enter the current price.",
+  "pc.needName": "Please enter a name.",
+  "pc.stCreating": "Creating the pair on-chain. Please confirm in your wallet…",
+  "pc.stConfirming": "Submitted. Waiting for on-chain confirmation…",
+  "pc.stIndexing": "Waiting for the pair to go live…",
+  "pc.stMeta": "Please sign in your wallet to save the name and logo…",
+  "pc.metaRejected": "You cancelled the signature, so the name and logo were not saved. You can add them later on the token info page.",
+  "pc.listed": "{s} is listed",
+  "pc.listedNext": "The pair shows up in Markets once market making is on. First give your market-making funds an allowance, then pick a strategy under hosted market making.",
+  "pc.listedNoMeta": "The pair is created, but the name and logo were not saved yet. You can add them on the token info page. The pair shows up in Markets once market making is on.",
+  "pc.listFail": "Listing did not go through. Please try again later.",
+  "pc.modeOk": "This wallet uses wallet allowance: your market-making funds stay in your wallet and only an allowance is given to the exchange contract.",
+  "pc.modeVaultTitle": "This wallet is still in vault mode",
+  "pc.modeVaultHint": "After switching, your market-making funds stay in your wallet with an allowance to the exchange contract. Old funds in the vault are no longer used for quotes, and you can withdraw them below. This setting applies to every pair of this wallet.",
+  "pc.modeBtn": "Switch to wallet allowance",
+  "pc.modeDone": "Switched to wallet allowance.",
+  "pc.stWallet": "Please confirm in your wallet…",
+  "pc.txFail": "That did not go through. Please try again later.",
+  "pc.kBal": "Wallet balance",
+  "pc.kAllow": "Current allowance",
+  "pc.kApproved": "Approved on this site",
+  "pc.kUsed": "Used since approval",
+  "pc.kInQuotes": "In open quotes",
+  "pc.kAvail": "Still available",
+  "pc.unlimited": "Unlimited",
+  "pc.noNote": "Not approved on this site",
+  "pc.wbnbNote": "BNB has to be converted to WBNB for market making; this happens automatically when you approve",
+  "pc.sharedUsdt": "The USDT allowance is shared by {n} pairs: pairs with a budget use their budget, and pairs without one split the rest equally.",
+  "pc.budgetsList": "Budgets by pair:",
+  "pc.suggest": "Suggested {n} (sum of pair budgets)",
+  "pc.amountPh": "Enter the amount to approve",
+  "pc.approveBtn": "Sign and approve",
+  "pc.revokeBtn": "Revoke allowance",
+  "pc.overwrite": "Approving replaces the old allowance rather than adding to it: after you confirm, the allowance is exactly the amount here.",
+  "pc.noTokens": "Nothing to approve yet. List a token first, or add a pair under hosted market making.",
+  "pc.needAmount": "Please enter a valid amount.",
+  "pc.revokeAsk": "After revoking, quotes for this token will fail to fill and soon disappear from the order book. Revoke anyway?",
+  "pc.stWrap": "Not enough WBNB in your wallet. Converting BNB to WBNB; please confirm in your wallet…",
+  "pc.approved": "Allowance updated.",
+  "pc.revoked": "Allowance revoked.",
+  "pc.legacyTitle": "Market-making funds deposited earlier",
+  "pc.legacyHint": "These market-making funds were deposited earlier. Market-making funds now stay in your own wallet, so this part is no longer used for quotes. You can withdraw it to your wallet here.",
+  "pc.forever": "no expiry",
+  "pc.hostOk": "Platform hosting is authorized ({t}).",
+  "pc.hostRevoke": "Revoke hosting",
+  "pc.hostNo": "Authorize platform hosting",
+  "pc.hostNoHint": "Authorize once and every pair of this wallet can use platform hosting. The platform bot can only place quotes and cannot move your funds.",
+  "pc.hostBtn": "Authorize platform hosting",
+  "pc.hostNeedMode": "Before turning on hosting, switch this wallet to wallet allowance under \"Funding\".",
+  "pc.hostDown": "Platform hosting is under maintenance, so hosting cannot be started or changed right now. Please try again later.",
+  "pc.hostAuthed": "Platform hosting authorized.",
+  "pc.hostRevokeAsk": "After revoking, every quote signed by the platform bot stops working and hosting stops quoting on all pairs. Revoke anyway?",
+  "pc.hostRevoked": "Platform hosting revoked.",
+  "pc.noPairs": "No pairs yet. List a token under \"List\" first, or add a pair below.",
+  "pc.addPick": "Choose a pair",
+  "pc.addPair": "Add pair",
+  "pc.bNone": "Off",
+  "pc.bOn": "Running",
+  "pc.bPaused": "Paused",
+  "pc.kStatus": "Status",
+  "pc.kTraded": "Filled",
+  "pc.tradedVal": "Sold {sold} {sym}, bought {bought} {sym}",
+  "pc.kQuoteFlow": "USDT in and out",
+  "pc.quoteFlowVal": "Spent {spent}, received {recv}",
+  "pc.kLeft": "Budget left",
+  "pc.noCap": "no limit",
+  "pc.kAlloc": "Allowance assigned",
+  "pc.strategy": "Quoting strategy",
+  "pc.priceSrc": "Price source",
+  "pc.srcBinance": "Binance live price",
+  "pc.srcOkx": "OKX live price",
+  "pc.srcFixed": "Fixed opening price (then follows trades here)",
+  "pc.symbol": "Coin ticker",
+  "pc.fixedPrice": "Opening price (USDT)",
+  "pc.srcExtTip": "For major coins we recommend an exchange price: quotes follow the market and are hard to arbitrage. If one exchange is unavailable, the other is used automatically.",
+  "pc.srcFixedTip": "For new tokens not traded on other exchanges: quotes start at the opening price, then follow real trades on this site. Tiny orders cannot move the price.",
+  "pc.budgetBase": "{sym} budget",
+  "pc.budgetQuote": "USDT budget",
+  "pc.noCapPh": "Leave empty for no limit",
+  "pc.budgetHint": "The budget is the most this pair may use: selling lowers it and buying raises it. Leave it empty for no limit; the pair then splits the allowance with other pairs that have no budget.",
+  "pc.start": "Sign and start hosting",
+  "pc.save": "Sign and save",
+  "pc.saveResume": "Sign and resume",
+  "pc.pause": "Pause",
+  "pc.stop": "Stop hosting",
+  "pc.stSign": "Please sign in your wallet…",
+  "pc.stSubmit": "Submitting…",
+  "pc.hostFail": "Your settings were not saved. Please try again later.",
+  "pc.hostSaved": "Hosting settings saved. The bot will quote with the new settings within a few seconds.",
+  "pc.hostPausedMsg": "Hosting paused. Quotes will be removed within a few seconds.",
+  "pc.stopAsk": "Stopping removes all hosted quotes for this pair. Stop anyway?",
+  "pc.stopped": "Hosting stopped.",
+  "pc.needStrategy": "Please choose a quoting strategy.",
+  "pc.badParam": "Please fill in \"{p}\" correctly.",
+  "pc.needSymbol": "Enter the coin ticker used on the exchange, for example BNB.",
+  "pc.needFixed": "Please enter the opening price.",
+  "pc.badBudget": "The budget amount is not valid. Please check it.",
+  "pc.stNone": "Hosting is not on yet",
+  "pc.stPaused": "Paused",
+  "pc.stStarting": "Starting; quotes appear in a few seconds",
+  "pc.hs.ok": "Quoting normally ({n} levels)",
+  "pc.hs.no_funds": "Nothing available: approve funds under Funding, or check your wallet balance",
+  "pc.hs.thin": "Not enough funds to quote with the current settings",
+  "pc.hs.rejected": "Quotes were rejected",
+  "pc.hs.price_jump": "The price jumped sharply; confirming",
+  "pc.hs.no_anchor": "Cannot get the exchange price right now",
+  "pc.hs.out_of_range": "The current price is outside the grid range",
+  "pc.hs.maker_paused": "You paused all quotes",
+  "pc.hs.pair_paused": "Trading is paused for this pair",
+  "pc.hs.paused": "The platform paused hosted market making",
+  "pc.hs.drift_limited": "The price moved too much within an hour; quoting paused",
+  "pc.hs.rate_limited": "Fills came too fast and losses passed the limit; quoting paused",
+  "pc.hs.no_band": "No price band set; quoting paused",
+  "pc.hs.no_cap": "No hosting limit set; quoting paused",
+  "mmc.authBtn": "Authorize", "mmc.revokeBtn": "Revoke all",
+  "mmc.stepsTip": "After you tap \"Authorize\", your wallet will ask you to confirm {n} transactions in turn: authorize the quoting address, then set the price band.",
+  "mmc.amtNeed": "Please enter the token amount or the USDT amount to authorize.",
+  "mmc.stSigning": "Step {i} of {n}: {t}. Please confirm in your wallet…", "mmc.stConfirming": "Step {i} of {n} sent. Waiting for on-chain confirmation…",
+  "mmc.stReverted": "The step \"{t}\" did not succeed on-chain. Please try again.",
+  "mmc.authDone": "Authorization is complete and active on-chain.", "mmc.revokeDone": "Authorization revoked.", "mmc.authFail": "Authorization did not finish. Please check your wallet and try again.",
+  "mmc.sKind": "Address type",
+  "mmc.sCustody": "Funds mode",
+  "mmc.sAllowance": "Wallet allowance (funds stay in your wallet)",
+  "mmc.sVault": "Wallet allowance not turned on yet (it turns on the first time you set an allowance)",
+  "mmc.sBase": "{sym} allowance / balance",
+  "mmc.sQuote": "USDT allowance / balance",
+  "mmc.sSigner": "Signing address",
+  "mmc.sUntil": "Authorized until {d}",
+  "mmc.sNo": "Not set",
+  "mmc.sBand": "Price range",
+  "mmc.sKey": "API key",
+  "mmc.kSafeOwner": "The connected wallet is a signer of this Safe and can sign for the key.",
+  "mmc.kNo": "The connected wallet is neither the market-making wallet nor authorized as its signing address. Enter a signing address above and authorize it first, or switch to the market-making wallet.",
+});
 let lang = localStorage.getItem('sordex.lang') || (navigator.language.startsWith('zh') ? 'zh' : 'en');
 const t = (k) => I18N[lang][k] ?? k;
 
@@ -925,6 +1914,7 @@ const pub = createPublicClient({ transport: http(CONFIG.rpc), pollingInterval: 1
 let wallet = null;
 let account = null;
 let pairs = [];
+let allPairs = [];
 let curPair = null;
 let side = 'buy';
 let orderType = 'limit';
@@ -1053,12 +2043,23 @@ function esc(s) {
   ));
 }
 
-function alignPrice(price, pair) {
+function alignPrice(price, pair, dir) {
   const tickNum = BigInt(pair?.tickNum ?? '1');
   const tickDen = BigInt(pair?.tickDen ?? '100');
   const shift = Number(pair?.quoteDecimals ?? 18) - Number(pair?.baseDecimals ?? 18);
-  const k = Math.max(1, Math.round(price * 10 ** shift * Number(tickDen) / Number(tickNum)));
+  const x = price * 10 ** shift * Number(tickDen) / Number(tickNum);
+  const eps = Math.abs(x) * 1e-12 + 1e-9;
+  const k = Math.max(1, dir === 'down' ? Math.floor(x + eps) : dir === 'up' ? Math.ceil(x - eps) : Math.round(x));
   return { num: tickNum * BigInt(k), den: tickDen, human: price, shift };
+}
+
+const sideCls = (v) => (v === 'buy' ? 'buy' : v === 'sell' ? 'sell' : '');
+
+function inputToWei(raw, dec) {
+  let v = String(raw ?? '').trim().replace(/,/g, '');
+  if (!/^\d*\.?\d*$/.test(v) || v === '' || v === '.') throw Object.assign(new Error('bad amount'), { userMsg: t('order.badInput') });
+  const [i, f = ''] = v.split('.');
+  return parseUnits(`${i || '0'}.${(f + '').slice(0, dec) || '0'}`, dec);
 }
 
 function priceDp(pair = curPair) {
@@ -1078,7 +2079,7 @@ function priceTick(pair = curPair) {
 const fmtQty = (v) => { const n = Number(v) || 0; const d = n >= 1000 ? 1 : n >= 1 ? 2 : 4; if (n > 0 && n < 10 ** -d) return '<' + (10 ** -d).toFixed(d); return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); };
 
 const fmtCompact = (v) => { const n = Number(v) || 0; return n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : n.toFixed(2); };
-const fmtPx = (p) => (!(p > 0) ? '-' : p >= 1 ? fmt(p, 4) : String(Number(p.toPrecision(5))));
+const fmtPx = (p) => (!(p > 0) ? '-' : p >= 1 ? fmt(p, 4) : poolPriceStr(p));
 
 function chgView(pct) {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return { txt: '-', cls: '' };
@@ -1139,11 +2140,12 @@ async function refreshWalletMenu() {
   if ($('dwNet')) $('dwNet').textContent = netLabel;
   if (curPair) {
     try {
-      const [bq, bb] = await Promise.all([
+      let [bq, bb] = await Promise.all([
         pub.readContract({ address: curPair.quote, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
         pub.readContract({ address: curPair.base, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
       ]);
       const q = fmt(Number(bq) / 10 ** decimalsQuote, 2);
+      bb = await withSpare(curPair.base, bb);
       const b = `${fmt(Number(bb) / 10 ** decimalsBase, 4)} ${curPair.baseSymbol || ''}`;
       if ($('wmQuote')) $('wmQuote').textContent = q;
       if ($('wmBase')) $('wmBase').textContent = b;
@@ -1210,7 +2212,8 @@ async function loadAcctAssets() {
   const list = (pairs || []).filter((p) => p.listingComplete !== false);
   const qDec = await usdtDecimals();
   const rd = (address, abi, functionName, args) => pub.readContract({ address, abi, functionName, args }).catch(() => 0n);
-  const [usdtW, ...per] = await Promise.all([
+  const [bnbW, usdtW, ...per] = await Promise.all([
+    pub.getBalance({ address: account }).catch(() => 0n),
     rd(CONFIG.quoteToken, erc20Abi, 'balanceOf', [account]),
     ...list.map(async (p) => {
       const pid = BigInt(p.pairId);
@@ -1218,11 +2221,10 @@ async function loadAcctAssets() {
         rd(p.base, erc20Abi, 'balanceOf', [account]),
         rd(CONFIG.vault, vaultAbi, 'availableOf', [account, pid, p.base]),
         rd(CONFIG.vault, vaultAbi, 'availableOf', [account, pid, CONFIG.quoteToken]),
-        rd(CONFIG.vault, vaultAbi, 'pendingWithdraw', [account, pid, p.base]),
-        rd(CONFIG.vault, vaultAbi, 'pendingWithdraw', [account, pid, CONFIG.quoteToken]),
+        Promise.resolve(0n), Promise.resolve(0n),
       ]);
       const bd = Number(p.baseDecimals ?? 18);
-      return { p, bd, wallet: Number(w) / 10 ** bd, vb: Number(vb) / 10 ** bd, vq: Number(vq) / 10 ** qDec, pb: Number(pb) / 10 ** bd, pq: Number(pq) / 10 ** qDec };
+      return { p, bd, wallet: Number(isWbnb(p.base) ? w + bnbW : w) / 10 ** bd, vb: Number(vb) / 10 ** bd, vq: Number(vq) / 10 ** qDec, pb: Number(pb) / 10 ** bd, pq: Number(pq) / 10 ** qDec };
     }),
   ]);
   const open = myOrders.filter((o) => o.status === 'open');
@@ -1243,14 +2245,24 @@ async function loadAcctAssets() {
   const uw = Number(usdtW) / 10 ** qDec;
   const ut = uw + usdtLock + usdtVault;
   rows.unshift({ sym: 'USDT', pid: null, wallet: uw, lock: usdtLock, vault: usdtVault, tot: ut, value: ut, dp: 2, logo: { baseSym: 'U' } });
+
+  if (!list.some((p) => isWbnb(p.base))) {
+    const bw = Number(bnbW) / 1e18, bp = 0;
+    rows.splice(1, 0, { sym: 'BNB', pid: null, wallet: bw, lock: 0, vault: 0, tot: bw, value: bw * bp, noVal: !(bp > 0), dp: 4, logo: { baseSym: 'B' } });
+  }
   const total = rows.reduce((a, r) => a + r.value, 0);
   if ($('acctValue')) $('acctValue').textContent = fmt(total, 2);
   el.innerHTML = rows.map((r) => `<div class="as-row">
-    <div class="as-id">${logoHtml(r.logo)}<div><b>${esc(r.sym)}</b><span>≈ ${fmt(r.value, 2)} USDT</span></div><b class="as-tot">${fmt(r.tot, r.dp)}</b></div>
-    <div class="as-break"><span><i>${esc(t('pa.wallet'))}</i>${fmt(r.wallet, r.dp)}</span><span><i>${esc(t('pa.locked'))}</i>${fmt(r.lock, r.dp)}</span><span><i>${esc(t('pa.vault'))}</i>${fmt(r.vault, r.dp)}</span></div>
+    <div class="as-id">${logoHtml(r.logo)}<div><b>${esc(r.sym)}</b><span>${r.noVal ? '' : `≈ ${fmt(r.value, 2)} USDT`}</span></div><b class="as-tot">${fmt(r.tot, r.dp)}</b></div>
+    <div class="as-break"><span><i>${esc(t('pa.wallet'))}</i>${fmt(r.wallet, r.dp)}</span><span><i>${esc(t('pa.locked'))}</i>${fmt(r.lock, r.dp)}</span>${r.vault > 0 ? `<span><i>${esc(t('pa.vault'))}</i>${fmt(r.vault, r.dp)}</span>` : ''}</div>
+    ${r.sym === 'BNB' && WBNB_ADDR ? `<div class="as-act"><a href="#" data-unwrap="1">${esc(t('wrap.unwrap'))}</a></div>` : ''}
     ${r.pid ? `<div class="as-act"><a href="/trade/${esc(pairSlug(r.pid))}" data-route>${esc(t('acct.trade'))}</a><a href="/swap" data-route>${esc(t('nav.swap'))}</a><a href="/pool" data-route>${esc(t('home.qkPool'))}</a></div>` : ''}
   </div>`).join('');
   bindRoutes(el);
+  el.querySelectorAll('[data-unwrap]').forEach((a) => a.addEventListener('click', async (e) => {
+    e.preventDefault(); const old = a.textContent; a.textContent = t('wrap.unwrapping');
+    try { await unwrapAllWbnb(); await loadAcctAssets(); } catch (err) { a.textContent = old; alert(txErrMsg(err, t('wrap.unwrapFail'))); }
+  }));
   if (acctTab === 'liq') renderAcctLiq();
 }
 
@@ -1273,7 +2285,7 @@ async function loadAcctTrades() {
       const p = pairById(x.pairId);
       const role = x.role === 'mm' ? t('acct.roleMm') : x.role === 'maker' ? t('acct.roleMaker') : t('acct.roleTaker');
       return `<div class="mt-row">
-        <div class="mt-l"><b>${esc(pairSym(x.pairId))}</b> <span class="side-tag ${x.side}">${x.side === 'buy' ? t('order.buy') : t('order.sell')}</span> <span class="role-tag">${esc(role)}</span>
+        <div class="mt-l"><b>${esc(pairSym(x.pairId))}</b> <span class="side-tag ${sideCls(x.side)}">${x.side === 'buy' ? t('order.buy') : t('order.sell')}</span> <span class="role-tag">${esc(role)}</span>
           <span class="mt-t">${esc(fmtTime(x.ts))}</span></div>
         <div class="mt-r"><span>${fmt(x.price, p ? priceDp(p) : 6)}</span><span>${fmtTiny(x.qty, 4)} ${esc(p?.baseSymbol || '')}</span><span>${fmtTiny(x.cost, 2)} USDT${x.fee ? ` · ${esc(t('order.fee'))} ${fmtTiny(x.fee, 4)}` : ''}</span>
           <a href="${esc(bscscanTx(x.txHash))}" target="_blank" rel="noopener">${esc(short(x.txHash))}</a></div>
@@ -1288,7 +2300,7 @@ function renderAcctLiq() {
     <div class="as-id"><div><b>${esc(v.sym)}</b><span>≈ ${fmt(v.base * midOf(v.pairId) + v.quote + v.pb * midOf(v.pairId) + v.pq, 2)} USDT</span></div></div>
     <div class="as-break"><span><i>${esc(t('acct.vaultAvail'))}</i>${fmt(v.base, 4)} ${esc(v.bs)} · ${fmt(v.quote, 2)} USDT</span>
       ${v.pb + v.pq > 0 ? `<span><i>${esc(t('acct.vaultPending'))}</i>${fmt(v.pb, 4)} ${esc(v.bs)} · ${fmt(v.pq, 2)} USDT</span>` : ''}</div>
-    <div class="as-act"><a href="/pool/mine" data-route>${esc(t('acct.manage'))}</a><a href="/trade/${esc(pairSlug(v.pairId))}" data-route>${esc(t('acct.trade'))}</a></div>
+    <div class="as-act"><a href="/pool/fund" data-route>${esc(t('acct.manage'))}</a><a href="/trade/${esc(pairSlug(v.pairId))}" data-route>${esc(t('acct.trade'))}</a></div>
   </div>`).join('') : `<p class="empty">${esc(t('acct.noLiq'))} <a href="/pool" data-route>${esc(t('home.qkPool'))}</a></p>`;
   bindRoutes(el);
 }
@@ -1387,79 +2399,251 @@ function setTheme(v) {
   try { if (view === 'token') drawChart('tkChart', 'tkLegend'); else drawChart(); } catch {}
   try { if (view === 'account') drawPnl(); } catch {}
   try { renderBook(); } catch {}
+  try { lwApplyTheme(); } catch {}
 }
 
 function cv(name, fb) { return getComputedStyle(document.body).getPropertyValue(name).trim() || fb; }
 function syncColorSeg() { for (const b of document.querySelectorAll('#colorSeg button')) b.classList.toggle('on', b.dataset.colors === getColors()); }
 
+let EP = null;
+const eip6963 = [];
+window.addEventListener('eip6963:announceProvider', (e) => {
+  if (e.detail && e.detail.info && !eip6963.find((w) => w.info.uuid === e.detail.info.uuid)) eip6963.push(e.detail);
+});
+try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch {}
+const prov = () => EP || window.ethereum || null;
+const WALLET_KEY = 'sordex.wallet';
+const saveWalletId = (id) => { try { localStorage.setItem(WALLET_KEY, id || ''); } catch {} };
+const savedWalletId = () => { try { return localStorage.getItem(WALLET_KEY) || ''; } catch { return ''; } };
+
+const WALLET_LIST = [
+  { id: 'metamask', name: 'MetaMask', site: 'https://metamask.io/download/', rdns: 'io.metamask', flag: (p) => p && p.isMetaMask && !p.isBraveWallet },
+  { id: 'okx', name: 'OKX Wallet', site: 'https://www.okx.com/web3', rdns: 'com.okex.wallet', flag: (p) => p && (p.isOkxWallet || p.isOKExWallet), win: () => window.okxwallet },
+  { id: 'bitget', name: 'Bitget Wallet', site: 'https://web3.bitget.com/', rdns: 'com.bitget.web3', flag: (p) => p && (p.isBitKeep || p.isBitget), win: () => window.bitkeep && window.bitkeep.ethereum },
+  { id: 'binance', name: 'Binance Wallet', site: 'https://www.binance.com/en/web3wallet', rdns: 'com.binance.wallet', flag: (p) => p && p.isBinance, win: () => window.BinanceChain },
+  { id: 'tokenpocket', name: 'TokenPocket', site: 'https://www.tokenpocket.pro/', rdns: 'pro.tokenpocket', flag: (p) => p && p.isTokenPocket, win: () => window.tokenpocket && window.tokenpocket.ethereum },
+  { id: 'trust', name: 'Trust Wallet', site: 'https://trustwallet.com/download', rdns: 'com.trustwallet.app', flag: (p) => p && p.isTrust, win: () => window.trustwallet },
+];
+const normName = (x) => String(x || '').toLowerCase().replace(/\s/g, '');
+
+function findWalletProvider(w) {
+  const hit = eip6963.find((x) => x.info.rdns === w.rdns || normName(x.info.name).includes(w.id));
+  if (hit) return hit.provider;
+  const e = window.ethereum;
+  if (e && w.flag) {
+    try { if (w.flag(e)) return e; } catch {}
+    if (Array.isArray(e.providers)) { const m = e.providers.find((p) => { try { return w.flag(p); } catch { return false; } }); if (m) return m; }
+  }
+  try { const x = w.win && w.win(); if (x) return x; } catch {}
+  return null;
+}
+
+async function requestAccountsCompat(p) {
+
+  let stop = false;
+  const polled = (async () => {
+    while (!stop) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (stop) return null;
+      try { const a = await p.request({ method: 'eth_accounts' }); if (a && a.length) return a; } catch {}
+    }
+    return null;
+  })();
+  try {
+    const a = await Promise.race([
+      p.request({ method: 'eth_requestAccounts' }),
+      polled.then((x) => x || new Promise(() => {})),
+    ]);
+    if (a && a.length) return a;
+  }
+  catch (e) { if (e && e.code === 4001) throw e; }
+  finally { stop = true; }
+  if (typeof p.enable === 'function') { try { const a = await p.enable(); if (a && a.length) return a; } catch (e) { if (e && e.code === 4001) throw e; } }
+  return (await p.request({ method: 'eth_accounts' })) || [];
+}
+
+let _wc = null;
+async function getWalletConnect(fresh) {
+  const pid = window.__SORDEX__ && window.__SORDEX__.wcProjectId;
+  if (!pid) throw Object.assign(new Error('no wc project'), { sxCode: 'wc_off' });
+  const mod = window['@walletconnect/ethereum-provider'] || {};
+  const EthereumProvider = mod.EthereumProvider || mod.default;
+  if (!EthereumProvider) throw Object.assign(new Error('wc lib missing'), { sxCode: 'wc_lib' });
+  if (_wc && !fresh) return _wc;
+  _wc = await EthereumProvider.init({
+    projectId: pid,
+    chains: [CONFIG.chainId], optionalChains: [CONFIG.chainId],
+    showQrModal: true, qrModalOptions: { themeMode: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark' },
+    metadata: { name: 'SorDex', description: 'SorDex', url: location.origin, icons: [location.origin + '/logo.png'] },
+    methods: ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4', 'wallet_switchEthereumChain', 'wallet_addEthereumChain'],
+    events: ['chainChanged', 'accountsChanged'],
+  });
+  return _wc;
+}
+
+function openWalletPicker() {
+  const rows = [];
+  const seen = new Set();
+  for (const w of WALLET_LIST) {
+    const got = findWalletProvider(w);
+    seen.add(w.rdns);
+    rows.push(`<button class="wpick-row" data-wid="${w.id}"><img src="/wallets/${w.id}.png" alt="" onerror="this.style.visibility='hidden'"><span class="wpick-name">${esc(w.name)}</span>${got ? `<span class="wpick-tag on">${esc(t('wallet.detected'))}</span>` : `<span class="wpick-tag">${esc(t('wallet.getIt'))}</span>`}</button>`);
+  }
+  for (const x of eip6963) {
+    if (seen.has(x.info.rdns)) continue;
+    if (WALLET_LIST.some((w) => normName(x.info.name).includes(w.id))) continue;
+    rows.push(`<button class="wpick-row" data-uuid="${esc(x.info.uuid)}"><img src="${esc(x.info.icon || '')}" alt=""><span class="wpick-name">${esc(x.info.name)}</span><span class="wpick-tag on">${esc(t('wallet.detected'))}</span></button>`);
+  }
+  if (window.ethereum && !eip6963.some((x) => x.provider === window.ethereum)) {
+    rows.push(`<button class="wpick-row" data-wid="__injected"><span class="wpick-ic">W</span><span class="wpick-name">${esc(t('wallet.injected'))}</span><span class="wpick-tag on">${esc(t('wallet.detected'))}</span></button>`);
+  }
+  if (window.__SORDEX__ && window.__SORDEX__.wcProjectId) {
+    rows.push(`<button class="wpick-row" data-wid="__wc"><span class="wpick-ic">WC</span><span class="wpick-name">WalletConnect</span><span class="wpick-tag">${esc(t('wallet.scanQr'))}</span></button>`);
+  }
+  openModal(t('wallet.pickTitle'), `<div class="wpick">${rows.join('')}<div class="wpick-hint">${esc(t('wallet.pickHint'))}</div></div>`);
+  for (const b of document.querySelectorAll('#modalBody .wpick-row')) {
+    b.onclick = () => { closeModal(); pickWallet(b.dataset.wid, b.dataset.uuid); };
+  }
+}
+
+async function pickWallet(wid, uuid) {
+  try {
+    if (wid === '__wc') return await connectWithWalletConnect();
+    let p = null, id = wid;
+    if (uuid) { const x = eip6963.find((y) => y.info.uuid === uuid); p = x && x.provider; id = 'eip6963:' + uuid; }
+    else if (wid === '__injected') p = window.ethereum;
+    else { const w = WALLET_LIST.find((y) => y.id === wid); p = w && findWalletProvider(w); }
+    if (!p) {
+
+      const w = WALLET_LIST.find((y) => y.id === wid);
+      if (w && w.site) { window.open(w.site, '_blank', 'noopener'); toast(t('wallet.openingSite').replace('{n}', w.name), 'info', 3000); return; }
+      setErr(t('err.walletMissing')); toast(t('err.walletMissing'), 'warn'); return;
+    }
+    await connectWith(p, id);
+  } catch (e) { reportConnectError(e); }
+}
+
+function reportConnectError(e) {
+  console.error('[wallet]', e);
+  const m = String((e && (e.message || e)) || '').toLowerCase();
+  if (e && (e.code === 4001 || /reject|denied|cancel|closed|user/.test(m))) { setErr(t('err.walletRejected')); return; }
+  if (e && e.sxCode === 'wc_lib') { setErr(t('err.wcLib')); return; }
+  if (/timeout|timed out|network|fetch|relay|websocket/.test(m)) { setErr(t('err.wcTimeout')); return; }
+  setErr(t('err.connectFail'));
+}
+
+async function connectWithWalletConnect() {
+  toast(t('wallet.wcOpening'), 'info', 2000);
+  let wc = null;
+  try {
+    wc = await getWalletConnect(false);
+
+    const pairing = wc.session ? wc.enable() : wc.connect();
+    await Promise.race([pairing, new Promise((_, rej) => setTimeout(() => rej(new Error('wc timeout')), 45000))]);
+    await connectWith(wc, 'walletconnect');
+  } catch (e) {
+    try { wc && wc.disconnect && await wc.disconnect(); } catch {}
+    _wc = null;
+    reportConnectError(e);
+  }
+}
+
 let _connecting = false;
 let _lastChainId = null;
-async function connectWallet() {
-  if (!window.ethereum) {
-    setErr(t('err.noWallet'));
-    return;
-  }
+
+function connectWallet() {
+  if (_connecting) return;
+  openWalletPicker();
+}
+
+async function connectWith(p, id) {
+  p = p || prov();
+  if (!p) { setErr(t('err.noWallet')); return; }
   if (_connecting) return;
   _connecting = true;
   try {
-    wallet = createWalletClient({ chain: CHAIN, transport: custom(window.ethereum) });
-    bindWalletEvents();
-    const accts = await wallet.requestAddresses();
+    if (EP && EP !== p && typeof EP.disconnect === 'function' && EP === _wc) { try { await EP.disconnect(); } catch {} }
+    wallet = createWalletClient({ chain: CHAIN, transport: custom(p) });
+    bindWalletEvents(p);
+    const accts = await requestAccountsCompat(p);
+    if (!accts || !accts.length) throw new Error('no account');
     account = accts[0];
+    EP = p;
+    if (id) saveWalletId(id);
+    setErr('');
 
-    let curChain = null;
-    try { curChain = await wallet.getChainId(); } catch {}
-    if (Number(curChain) !== Number(CONFIG.chainId)) {
-      try {
-        await wallet.switchChain({ id: CONFIG.chainId });
-        curChain = CONFIG.chainId;
-      } catch {
-        setErr(t('err.wrongNet'));
-      }
-    }
-    _lastChainId = curChain == null ? null : Number(curChain);
     if ($('connectTxt')) $('connectTxt').textContent = short(account);
     $('connect').classList.add('on');
     $('acctText').textContent = short(account);
     syncStatusBar();
     refreshWalletMenu();
+
+    let curChain = null;
+    try { curChain = await Promise.race([wallet.getChainId(), new Promise((_, rej) => setTimeout(() => rej(new Error('chainId timeout')), 5000))]); } catch {}
+    if (curChain != null && Number(curChain) !== Number(CONFIG.chainId)) {
+
+      wallet.switchChain({ id: CONFIG.chainId }).catch(() => setErr(t('err.wrongNet')));
+    }
+    _lastChainId = curChain == null ? null : Number(curChain);
     try { if (view === 'account') await initAccount(); } catch {}
     await refreshBalances();
     await refreshOrders();
 
     await refreshReferral();
-    try { if (view === 'pool') await initPool(document.querySelector('.pool-tab.on')?.dataset.pooltab || 'add'); } catch {}
+    try { if (view === 'pool') await initPool(pcTab); } catch {}
     try { if (view === 'mm') await initMM(); } catch {}
     try { if (view === 'swap') await refreshSwapBal(); } catch {}
+    try { if (view === 'info' && _infoPair) await renderInfoPage(_infoPair.pairId); } catch {}
+    try { if (view === 'token' && curPair) await renderTokenAbout(curPair.pairId); } catch {}
   } catch (e) {
-    setErr(txErrMsg(e, t('err.connectFail')));
+    reportConnectError(e);
   } finally {
     _connecting = false;
   }
 }
 
-let _walletEventsBound = false;
-function bindWalletEvents() {
-  if (_walletEventsBound || !window.ethereum || typeof window.ethereum.on !== 'function') return;
-  _walletEventsBound = true;
-  window.ethereum.on('accountsChanged', (accts) => {
-    if (!account) return;
+function bindWalletEvents(p) {
+  if (!p || typeof p.on !== 'function' || p.__sxBound) return;
+  p.__sxBound = true;
+  p.on('accountsChanged', (accts) => {
+    if (p !== EP || !account) return;
     if (!accts || !accts.length) { disconnectWallet(); return; }
     if (String(accts[0]).toLowerCase() === String(account).toLowerCase()) return;
-    connectWallet();
+    connectWith(p);
   });
-  window.ethereum.on('chainChanged', (cid) => {
-    if (!account) return;
+  p.on('chainChanged', (cid) => {
+    if (p !== EP || !account) return;
     const n = Number(cid);
     if (n === _lastChainId) return;
     _lastChainId = n;
     if (n !== Number(CONFIG.chainId)) { setErr(t('err.wrongNet')); return; }
-    connectWallet();
+    connectWith(p);
   });
+  p.on('disconnect', () => { if (p === EP && account) disconnectWallet(); });
+}
+
+async function restoreWallet() {
+  const id = savedWalletId();
+  try {
+    if (id === 'walletconnect') {
+      const wc = await getWalletConnect(false).catch(() => null);
+      if (wc && wc.session && wc.accounts && wc.accounts.length) { EP = wc; await connectWith(wc, 'walletconnect'); }
+      return;
+    }
+    let p = null;
+    if (id.startsWith('eip6963:')) { const x = eip6963.find((y) => y.info.uuid === id.slice(8)); p = x && x.provider; }
+    else if (id && id !== '__injected') { const w = WALLET_LIST.find((y) => y.id === id); p = w && findWalletProvider(w); }
+    if (!p) p = window.ethereum;
+    if (!p) return;
+    const accts = await p.request({ method: 'eth_accounts' }).catch(() => []);
+    if (accts && accts.length) await connectWith(p, id || '__injected');
+  } catch {}
 }
 
 function disconnectWallet() {
-  account = null; wallet = null;
+  const old = EP;
+  account = null; wallet = null; EP = null; saveWalletId('');
+  if (old && old === _wc && typeof old.disconnect === 'function') { _wc = null; Promise.resolve(old.disconnect()).catch(() => {}); }
   if ($('connectTxt')) $('connectTxt').textContent = t('wallet.connect');
   if ($('connect')) $('connect').classList.remove('on');
   if ($('acctText')) $('acctText').textContent = '';
@@ -1494,10 +2678,13 @@ function closeWalletMenu() {
   const s = $('walletScrim'); if (s) s.hidden = true;
 }
 
+let pairsLoaded = false;
 async function loadPairs() {
   const res = await fetch(api('/pairs'));
 
-  pairs = (await res.json()).filter((p) => p.listingComplete === true);
+  allPairs = aliasPairs(await res.json());
+  pairs = allPairs.filter((p) => p.listingComplete === true);
+  pairsLoaded = true;
   const sel = $('pairSel');
   sel.innerHTML = '';
   for (const p of pairs) {
@@ -1517,9 +2704,20 @@ async function loadPairs() {
   }
 }
 
+function renderTradeNotice() {
+  const el = $('tradeNotice'); if (!el) return;
+  const p = curPair, lines = [];
+  if (p?.paused) lines.push(t('tn.paused'));
+  else if (p?.hidden && p.delistAt) lines.push(t('tn.hidden').replace('{d}', new Date(Number(p.delistAt)).toLocaleDateString()));
+  if (p?.delistNotice) lines.push(t('tn.notice') + p.delistNotice);
+  el.hidden = !lines.length;
+  el.innerHTML = lines.map((l) => `<p>${esc(l)}</p>`).join('');
+}
+
 async function selectPair(pairId) {
   curPair = pairs.find((p) => p.pairId === pairId) ?? pairs[0];
   if (!curPair) return;
+  renderTradeNotice();
   depthStep = null;
 
   for (const id of ['price', 'qty', 'total']) { const el = $(id); if (el) el.value = ''; }
@@ -1532,6 +2730,25 @@ async function selectPair(pairId) {
 
   await refreshReferral();
   renderTradeMkts();
+}
+
+const _chainDec = new Map();
+async function chainDecimals(token) {
+  const k = String(token || '').toLowerCase();
+  if (_chainDec.has(k)) return _chainDec.get(k);
+  const d = Number(await pub.readContract({ address: token, abi: erc20Abi, functionName: 'decimals' }));
+  _chainDec.set(k, d);
+  return d;
+}
+async function pairDecOk(pair) {
+  if (!pair || !pair.base || !pair.quote) return true;
+  try {
+    const [b, q] = await Promise.all([chainDecimals(pair.base), chainDecimals(pair.quote)]);
+    const ok = b === Number(pair.baseDecimals ?? 18) && q === Number(pair.quoteDecimals ?? 18);
+    pair.decMismatch = !ok;
+    if (!ok) console.error('[decimals] 接口给的代币精度与链上不一致，已停止操作', pair.pairId, pair.baseDecimals, b, pair.quoteDecimals, q);
+    return ok;
+  } catch { return true; }
 }
 
 async function loadDecimals() {
@@ -1577,6 +2794,7 @@ async function refreshBook() {
 
 let candles = [];
 let chartBucket = 120;
+let lwTfSec = 900;
 let chartMode = 'chart';
 let candleStyle = 'candle';
 let chartCollapsed = false;
@@ -1588,12 +2806,155 @@ function applyChartCollapsed() {
   if ($('viewTrade')) $('viewTrade').classList.toggle('chart-off', chartCollapsed);
 }
 
+let _headBlock = 0, _headAt = 0;
+async function getHeadBlock() {
+  if (Date.now() - _headAt < 5000 && _headBlock) return _headBlock;
+  try {
+    const j = await (await fetch(`${CONFIG.apiBase}/health`)).json();
+    const b = Number(j.lastBlock);
+    if (b > 0) { _headBlock = b; _headAt = Date.now(); }
+  } catch {}
+  return _headBlock;
+}
+async function fillCandleGaps(list, bucket, limit) {
+  if (!list.length || !(bucket > 0)) return list;
+  const head = await getHeadBlock();
+  const lastIdx = Math.floor(list[list.length - 1].t / bucket);
+  const endIdx = head ? Math.floor(head / bucket) : lastIdx;
+  const gap = endIdx - lastIdx;
+  if (gap <= 0) return list;
+
+  const lastClose = list[list.length - 1].c;
+  const tail = Math.min(gap, 15);
+  const out = list.slice();
+  for (let i = endIdx - tail + 1; i <= endIdx; i++) {
+    out.push({ t: i * bucket, o: lastClose, h: lastClose, l: lastClose, c: lastClose, v: 0, flat: true });
+  }
+  return out.slice(-limit);
+}
+
+let lwChart = null, lwSeries = null, lwVol = null, lwPairId = null, lwDataKey = '';
+let lwBlockSec = 0.45, lwHeadBlock = 0, lwHeadTs = 0, lwClockRef = 0;
+
+async function lwSyncClock() {
+  if (lwHeadBlock) return;
+  try {
+    const j = await (await fetch(`${CONFIG.apiBase}/health`)).json();
+    const head = Number(j.lastBlock);
+    if (!(head > 0)) return;
+    const b = await pub.getBlock({ blockNumber: BigInt(head) });
+    const old = await pub.getBlock({ blockNumber: BigInt(Math.max(1, head - 20000)) });
+    const sec = (Number(b.timestamp) - Number(old.timestamp)) / 20000;
+    if (sec > 0.1 && sec < 5) lwBlockSec = sec;
+    lwHeadBlock = head; lwHeadTs = Number(b.timestamp);
+    lwClockRef = Date.now() / 1000;
+  } catch {}
+}
+const lwBlockToTs = (blk) => Math.round(lwHeadTs - (lwHeadBlock - blk) * lwBlockSec);
+
+function lwTheme() {
+  const light = getTheme() === 'light';
+  const css = getComputedStyle(document.body);
+  const up = css.getPropertyValue('--c-up').trim() || '#0cc595';
+  const down = css.getPropertyValue('--c-down').trim() || '#f6465d';
+  return {
+    up, down,
+    layout: { background: { type: 'solid', color: 'transparent' }, textColor: light ? '#5b6573' : '#8b95a5', fontFamily: 'Inter, sans-serif', fontSize: 12 },
+    grid: { vertLines: { color: light ? '#eef1f5' : '#161c26' }, horzLines: { color: light ? '#eef1f5' : '#161c26' } },
+    border: light ? '#e1e5eb' : '#1f2733',
+  };
+}
+
+function lwEnsure() {
+  const host = $('lwChart');
+  if (!host || !window.LightweightCharts) return false;
+  if (lwChart) return true;
+  const th = lwTheme();
+  lwChart = LightweightCharts.createChart(host, {
+    autoSize: true,
+    layout: th.layout, grid: th.grid,
+    rightPriceScale: { borderColor: th.border, scaleMargins: { top: 0.08, bottom: 0.22 } },
+    timeScale: { borderColor: th.border, timeVisible: true, secondsVisible: false, rightOffset: 6 },
+    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+    localization: { locale: lang === 'zh' ? 'zh-CN' : 'en-US' },
+  });
+  lwSeries = lwChart.addCandlestickSeries({
+    upColor: th.up, downColor: th.down, borderUpColor: th.up, borderDownColor: th.down, wickUpColor: th.up, wickDownColor: th.down,
+    priceLineVisible: true,
+  });
+  lwVol = lwChart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
+  lwChart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  return true;
+}
+
+function lwApplyTheme() {
+  if (!lwChart) return;
+  const th = lwTheme();
+  lwChart.applyOptions({ layout: th.layout, grid: th.grid, rightPriceScale: { borderColor: th.border }, timeScale: { borderColor: th.border } });
+  lwSeries.applyOptions({ upColor: th.up, downColor: th.down, borderUpColor: th.up, borderDownColor: th.down, wickUpColor: th.up, wickDownColor: th.down });
+}
+
+function lwPriceFormat() {
+  const tk = Number(curPair?.tick);
+  const dp = tk > 0 ? Math.min(12, Math.max(2, Math.ceil(-Math.log10(tk) - 1e-9))) : 6;
+  return { type: 'price', precision: dp, minMove: tk > 0 ? tk : 1 / 10 ** dp };
+}
+
+async function refreshLwChart() {
+  const plot = document.querySelector('#chartPanel .t-plot');
+  if (!plot) return;
+  const wantLw = chartMode === 'chart';
+  plot.classList.toggle('lw-on', wantLw);
+  if (!wantLw) { drawChart(); return; }
+  if (!curPair || !lwEnsure()) return;
+  await lwSyncClock();
+
+  let raw = [];
+  try {
+    const r = await fetch(`${CONFIG.apiBase}/candles?pairId=${curPair.pairId}&limit=5000&bucketBlocks=20`);
+    raw = (await r.json()).candles ?? [];
+  } catch { return; }
+  if (!raw.length) { plot.classList.remove('lw-on'); lwDataKey = ''; drawChart(); return; }
+  plot.classList.add('lw-on');
+  const step = lwTfSec;
+  const m = new Map();
+  for (const k of raw) {
+    const ts = lwBlockToTs(k.t);
+    const bt = Math.floor(ts / step) * step;
+    const c = m.get(bt);
+    if (!c) m.set(bt, { time: bt, open: k.o, high: k.h, low: k.l, close: k.c, v: Number(k.v) || 0 });
+    else { c.high = Math.max(c.high, k.h); c.low = Math.min(c.low, k.l); c.close = k.c; c.v += Number(k.v) || 0; }
+  }
+  const bars = [...m.values()].sort((a, b) => a.time - b.time);
+
+  const filled = bars.slice();
+  if (bars.length && lwHeadTs) {
+    const nowBt = Math.floor((lwHeadTs + (Date.now() / 1000 - lwClockRef)) / step) * step;
+    const pc = bars[bars.length - 1].close;
+    for (let t0 = bars[bars.length - 1].time + step, n = 0; t0 <= nowBt && n < 30; t0 += step, n++) filled.push({ time: t0, open: pc, high: pc, low: pc, close: pc, v: 0 });
+  }
+  if (lwPairId !== curPair.pairId) { lwSeries.applyOptions({ priceFormat: lwPriceFormat() }); }
+  const th = lwTheme();
+  const flatCol = getTheme() === 'light' ? '#c3cad4' : '#3a4352';
+  lwSeries.setData(filled.map((b) => b.v === 0 && b.open === b.close && b.high === b.low
+    ? { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, color: flatCol, borderColor: flatCol, wickColor: flatCol }
+    : { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close }));
+
+  try { lwSeries.setMarkers(filled.filter((b) => b.v > 0).map((b) => ({ time: b.time, position: 'belowBar', shape: 'circle', color: b.close >= b.open ? th.up : th.down, size: 0.6 }))); } catch {}
+  lwVol.setData(filled.map((b) => ({ time: b.time, value: b.v, color: (b.close >= b.open ? th.up : th.down) + '66' })));
+  const key = curPair.pairId + ':' + step;
+  if (lwDataKey !== key) { lwChart.timeScale().fitContent(); lwDataKey = key; }
+  lwPairId = curPair.pairId;
+  const lg = $('chartLegend'); if (lg) lg.textContent = '';
+}
+
 async function refreshCandles() {
   try {
     const r = await fetch(`${CONFIG.apiBase}/candles?pairId=${curPair.pairId}&limit=200&bucketBlocks=${chartBucket}`);
     const j = await r.json();
-    candles = j.candles ?? [];
+    candles = await fillCandleGaps(j.candles ?? [], chartBucket, 200);
     drawChart();
+    if (view === 'trade') refreshLwChart();
   } catch {}
 }
 
@@ -1663,9 +3024,9 @@ function renderBook() {
 
         const src = l.src || 'onchain';
         const dot = src.includes('signed')
-          ? `<i class="srcdot ${src.includes('onchain') ? 'both' : 'mm'}" title="${src.includes('onchain') ? '用户单+做市商报价' : '做市商报价'}"></i>`
+          ? `<i class="srcdot ${src.includes('onchain') ? 'both' : 'mm'}" title="${esc(t(src.includes('onchain') ? 'book.srcBoth' : 'book.srcMm'))}"></i>`
           : '';
-        return `<div class="row" data-price="${l.price}" title="${t('book.clickFill')}"><span class="bar" style="width:${pct}%"></span>
+        return `<div class="row" data-price="${esc(String(l.price))}" title="${t('book.clickFill')}"><span class="bar" style="width:${pct}%"></span>
           <span>${fmt(l.price, dp)}${dot}</span><span>${fmtQty(l.qty)}</span><span>${fmtQty(l.price * l.qty)}</span></div>`;
       })
       .join('');
@@ -1974,7 +3335,8 @@ async function refreshTrades() {
   try {
     const r = await fetch(`${CONFIG.apiBase}/trades?pairId=${curPair.pairId}&limit=30`);
     const j = await r.json();
-    trades = j.trades ?? [];
+
+    trades = (j.trades ?? []).slice().sort((a, b) => (Number(b.ts || 0) - Number(a.ts || 0)) || (Number(b.block || 0) - Number(a.block || 0)) || (Number(b.logIndex || 0) - Number(a.logIndex || 0)));
     renderTrades();
   } catch {}
 }
@@ -2042,7 +3404,7 @@ function renderTkTrades() {
     const older = trades[i + 1];
     const cls = older && Number(x.price) < Number(older.price) ? 'down' : 'up';
     const qty = Number(x.qty) / 10 ** decimalsBase, cost = Number(x.cost) / 10 ** decimalsQuote, fee = Number(x.fee || 0) / 10 ** decimalsQuote;
-    const tm = x.ts ? new Date(x.ts).toTimeString().slice(0, 8) : '#' + x.block;
+    const tm = x.ts ? new Date(x.ts).toTimeString().slice(0, 8) : '#' + (Number(x.block) || '');
     const tx = x.txHash ? `<a href="${esc(bscscanTx(x.txHash))}" target="_blank" rel="noopener">${esc(short(x.txHash))}</a>` : '-';
     return { cls, qty, cost, fee, tm, tx, px: fmt(x.price, dp) };
   });
@@ -2073,8 +3435,12 @@ function orderView(o) {
   const orig = Number(o.originalBaseQty) / 10 ** bd, rem = Number(o.remainingBaseQty) / 10 ** bd;
   const filledPct = orig > 0 ? ((orig - rem) / orig) * 100 : 0;
   const open = o.status === 'open';
-  const st = open && filledPct > 0 ? 'partial' : o.status;
-  return { p, orig, filledPct, open, st, stTxt: st === 'partial' ? t('ord.partial') : t('st.' + o.status),
+
+  const expiredOpen = open && Number(o.expiry) > 0 && Number(o.expiry) * 1000 <= Date.now();
+  const refunded = (o.status === 'cancelled' || o.status === 'expired') && filledPct > 0;
+  const st = expiredOpen ? 'expired' : open && filledPct > 0 ? 'partial' : refunded ? 'partial' : o.status;
+  const stTxt = expiredOpen ? t('st.expiredOpen') : refunded ? t('ord.partialRefunded') : st === 'partial' ? t('ord.partial') : t('st.' + o.status);
+  return { p, orig, filledPct, open, st, stTxt,
     px: fmt(o.price, p ? priceDp(p) : 6), sideTxt: o.side === 'buy' ? t('order.buy') : t('order.sell') };
 }
 function orderRowHtml(o) {
@@ -2082,12 +3448,12 @@ function orderRowHtml(o) {
   return `<tr>
       <td class="mono">${esc(fmtTime(o.ts))}</td>
       <td class="pair">${esc(pairSym(o.pairId))}</td>
-      <td class="side ${o.side}">${v.sideTxt}</td>
+      <td class="side ${sideCls(o.side)}">${v.sideTxt}</td>
       <td class="mono">${v.px}</td>
       <td class="mono">${fmtQty(v.orig)}</td>
       <td class="mono">${v.filledPct.toFixed(1)}%</td>
-      <td><span class="t-st ${v.st}">${esc(v.stTxt)}</span></td>
-      <td class="r">${v.open ? `<button class="t-btn" data-amend="${o.id}">${t('ord.reprice')}</button><button class="t-btn ghost" data-cancel="${o.id}">${t('ord.cancel')}</button>` : ''}</td>
+      <td><span class="t-st ${esc(String(v.st))}">${esc(v.stTxt)}</span></td>
+      <td class="r">${v.open ? `<button class="t-btn" data-amend="${esc(o.id)}">${t('ord.reprice')}</button><button class="t-btn ghost" data-cancel="${esc(o.id)}">${t('ord.cancel')}</button>` : ''}</td>
     </tr>`;
 }
 
@@ -2095,14 +3461,14 @@ function orderCardHtml(o) {
   const v = orderView(o);
   const tm = o.ts ? new Date(o.ts).toTimeString().slice(0, 8) : '-';
   return `<div class="t-ocard">
-      <div class="t-oc-top"><b>${esc(pairSym(o.pairId))}</b><span class="t-sidetag ${o.side}">${v.sideTxt}</span><span class="t-sp"></span><span class="t-oc-st ${v.st}">${esc(v.stTxt)}</span></div>
+      <div class="t-oc-top"><b>${esc(pairSym(o.pairId))}</b><span class="t-sidetag ${sideCls(o.side)}">${v.sideTxt}</span><span class="t-sp"></span><span class="t-oc-st ${esc(v.st)}">${esc(v.stTxt)}</span></div>
       <div class="t-oc-grid">
         <div><span>${esc(t('t.price'))}</span><b>${v.px}</b></div>
         <div><span>${esc(t('t.qty'))}</span><b>${fmtQty(v.orig)}</b></div>
         <div><span>${esc(t('t.filled'))}</span><b>${v.filledPct.toFixed(0)}%</b></div>
         <div><span>${esc(t('t.time'))}</span><b>${tm}</b></div>
       </div>
-      ${v.open ? `<div class="t-oc-act"><button class="t-btn" data-amend="${o.id}">${t('ord.reprice')}</button><button class="t-btn ghost" data-cancel="${o.id}">${t('ord.cancel')}</button></div>` : ''}
+      ${v.open ? `<div class="t-oc-act"><button class="t-btn" data-amend="${esc(o.id)}">${t('ord.reprice')}</button><button class="t-btn ghost" data-cancel="${esc(o.id)}">${t('ord.cancel')}</button></div>` : ''}
     </div>`;
 }
 function bindOrderActions(root) {
@@ -2130,7 +3496,7 @@ function openAmend(id) {
   const bd = Number(p.baseDecimals ?? 18);
   const rem = Number(o.remainingBaseQty) / 10 ** bd;
   openModal(t('ord.repriceTitle'), `
-    <div class="md-sub">${esc(pairSym(o.pairId))} · <span class="side-tag ${o.side}">${o.side === 'buy' ? t('order.buy') : t('order.sell')}</span></div>
+    <div class="md-sub">${esc(pairSym(o.pairId))} · <span class="side-tag ${sideCls(o.side)}">${o.side === 'buy' ? t('order.buy') : t('order.sell')}</span></div>
     <label class="md-l">${esc(t('ord.newPrice'))}</label>
     <div class="md-in"><input id="amPx" inputmode="decimal" value="${fmt(o.price, priceDp(p))}"><span>${esc(p.quoteSymbol || 'USDT')}</span></div>
     <label class="md-l">${esc(t('ord.newQty'))}</label>
@@ -2142,8 +3508,14 @@ function openAmend(id) {
     const px = Number($('amPx').value), qty = Number($('amQty').value);
     if (!(px > 0)) { err.textContent = t('order.badInput'); return; }
     if (!(qty > 0) || qty > rem * (1 + 1e-9)) { err.textContent = t('ord.badQty').replace('{n}', fmt(rem, 4)); return; }
-    const lim = alignPrice(px, p);
+    const lim = alignPrice(px, p, o.side === 'buy' ? 'down' : 'up');
     let qtyWei = parseUnits(floorFix(qty, Math.min(8, bd)), bd);
+
+    try {
+      const bk = await fetch(api(`/mixed-book?pairId=${o.pairId}`)).then((r) => r.json());
+      const opp = o.side === 'buy' ? bk.asks?.[0]?.price : bk.bids?.[0]?.price;
+      if (opp > 0 && (o.side === 'buy' ? px >= opp : px <= opp) && !window.confirm(t('ord.amendCrossAsk').replace('{p}', fmt(opp, priceDp(p))))) return;
+    } catch {}
     if (qtyWei > BigInt(o.remainingBaseQty)) qtyWei = BigInt(o.remainingBaseQty);
     if (Math.abs(px - o.price) < 1e-15 && qtyWei === BigInt(o.remainingBaseQty)) { err.textContent = t('ord.samePx'); return; }
     const btn = $('amGo'); btn.disabled = true; btn.textContent = t('order.submitBusy');
@@ -2152,11 +3524,12 @@ function openAmend(id) {
 
         const od = await pub.readContract({ address: CONFIG.book, abi: bookAbi, functionName: 'getOrder', args: [BigInt(o.id)] });
         const need = await pub.readContract({ address: CONFIG.book, abi: parseAbi(['function requiredQuoteLock(uint256,uint256,uint256,uint16,uint16) view returns (uint256)']),
-          functionName: 'requiredQuoteLock', args: [qtyWei, lim.num, lim.den, od.feeBps, od.buyTaxBps] });
+          functionName: 'requiredQuoteLock', args: [qtyWei, lim.num, lim.den, Math.max(Number(od.feeBps), Number(od.makerFeeBps)), od.buyTaxBps] });
         if (need > od.lockedQuote) await ensureAllowance(p.quote, need - od.lockedQuote);
       }
-      await pub.simulateContract({ address: CONFIG.book, abi: bookAbi, functionName: 'amendOrder', args: [BigInt(o.id), lim.num, lim.den, qtyWei], account });
-      const hash = await sendContractTx({ address: CONFIG.book, abi: bookAbi, functionName: 'amendOrder', args: [BigInt(o.id), lim.num, lim.den, qtyWei], account });
+      const dl = BigInt(Math.floor(chainNow()) + TX_DEADLINE_SEC);
+      await pub.simulateContract({ address: CONFIG.book, abi: bookAbi, functionName: 'amendOrder', args: [BigInt(o.id), lim.num, lim.den, qtyWei, dl], account });
+      const hash = await sendContractTx({ address: CONFIG.book, abi: bookAbi, functionName: 'amendOrder', args: [BigInt(o.id), lim.num, lim.den, qtyWei, dl], account });
       closeModal();
       await trackTx(hash, { success: t('ord.amended') });
       await refreshOrders(); await refreshBalances().catch(() => {}); await refreshBook();
@@ -2183,7 +3556,7 @@ async function renderPairAssets() {
     vB = Number(a) / 10 ** decimalsBase; vQ = Number(b) / 10 ** decimalsQuote;
   } catch {}
   const row = (sym, w, l, v, d) => `<div class="pa-row"><b>${esc(sym)}</b>
-    <span><i>${esc(t('pa.wallet'))}</i>${fmt(w, d)}</span><span><i>${esc(t('pa.locked'))}</i>${fmt(l, d)}</span><span><i>${esc(t('pa.vault'))}</i>${fmt(v, d)}</span></div>`;
+    <span><i>${esc(t('pa.wallet'))}</i>${fmt(w, d)}</span><span><i>${esc(t('pa.locked'))}</i>${fmt(l, d)}</span>${v > 0 ? `<span><i>${esc(t('pa.vault'))}</i>${fmt(v, d)}</span>` : ''}</div>`;
   el.innerHTML = row(bs, lastBal.pairId === curPair.pairId ? lastBal.base : 0, lockB, vB, 4) + row(qs, lastBal.pairId === curPair.pairId ? lastBal.quote : 0, lockQ, vQ, 2);
 }
 
@@ -2194,7 +3567,7 @@ async function refreshBalances() {
     readFresh({ address: curPair.base, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
     readFresh({ address: curPair.quote, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
   ]);
-  const balBase = Number(b) / 10 ** decimalsBase;
+  const balBase = Number(await withSpare(curPair.base, b)) / 10 ** decimalsBase;
   const balQuote = Number(q) / 10 ** decimalsQuote;
   lastBal = { base: balBase, quote: balQuote, pairId: curPair.pairId };
   if ($('tabAssets') && !$('tabAssets').classList.contains('hide')) renderPairAssets();
@@ -2278,6 +3651,8 @@ function updateSummary() {
       ? `${t('tax.buy')} ${(buyTax / 100).toFixed(2)}% / ${t('tax.sell')} ${(sellTax / 100).toFixed(2)}%`
       : t('t.none');
 
+  { const row = $('taxRow'), dst = $(buyTax || sellTax ? 'sumMain' : 'sumExtra'); if (row && dst && row.parentNode !== dst) dst.appendChild(row); }
+
   { const w = $('sdxWarn'); if (w) { w.hidden = !curPair?.sdxDeclared; w.textContent = curPair?.sdxDeclared ? t('order.sdxWarn') : ''; } }
 
   const ch = $('crossHint');
@@ -2300,8 +3675,12 @@ function effPrice() {
   return side === 'buy' ? bestAsk() : bestBid();
 }
 
+function linkPrice() {
+  return orderType === 'market' ? effPrice() : Number($('price').value || 0);
+}
+
 function recalcTotalFromQty() {
-  const p = Number($('price').value || 0), q = Number($('qty').value || 0);
+  const p = linkPrice(), q = Number($('qty').value || 0);
   const tot = $('total');
 
   if (tot) { const v = p * q; tot.value = (p > 0 && q > 0) ? v.toFixed(v >= 1 ? 2 : 6).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1') : ''; }
@@ -2309,8 +3688,9 @@ function recalcTotalFromQty() {
 }
 
 function recalcQtyFromTotal() {
-  const p = Number($('price').value || 0), tt = Number($('total').value || 0);
-  if (p > 0 && tt > 0) $('qty').value = (tt / p).toFixed(Math.min(8, decimalsBase));
+  const p = linkPrice(), tt = Number($('total').value || 0);
+
+  if (p > 0 && tt > 0) $('qty').value = orderType === 'market' ? floorFix(tt / p, Math.min(8, decimalsBase)) : (tt / p).toFixed(Math.min(8, decimalsBase));
   else if (!(tt > 0)) $('qty').value = '';
   updateSummary();
 }
@@ -2331,6 +3711,22 @@ function fillPriceFromBook(price) {
   else recalcTotalFromQty();
 }
 
+function cleanNumInput(el, maxDec) {
+  const raw = el.value;
+  let msg = '';
+  if (/-/.test(raw)) msg = t('num.noNegative');
+  else if (/[eE]/.test(raw)) msg = t('num.noExp');
+  else if (/[^0-9.,]/.test(raw)) msg = t('num.digitsOnly');
+  let v = raw.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+  const m = v.match(/^(\d*)\.(\d*)$/);
+  if (m && maxDec >= 0 && m[2].length > maxDec) {
+    v = maxDec > 0 ? m[1] + '.' + m[2].slice(0, maxDec) : m[1];
+    if (!msg) msg = maxDec > 0 ? t('num.maxDec').replace('{n}', String(maxDec)) : t('num.noDec');
+  }
+  if (v !== raw) el.value = v;
+  return msg;
+}
+
 function setErr(msg) {
   $('err').textContent = msg || '';
 }
@@ -2343,8 +3739,65 @@ function refreshSubmitLabel() {
   b.classList.toggle('sell', side === 'sell');
 }
 
+function busyWatchdog(restore, setMsg, ms = 90000) {
+  const id = setTimeout(() => { try { restore(); setMsg(t('order.stuckHint')); } catch {} }, ms);
+  return () => clearTimeout(id);
+}
+
+const settleWithin = (p, ms = 15000) => Promise.race([Promise.resolve(p).catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
+
+const WBNB_ADDR = { 56: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c', 97: '0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd' }[CONFIG.chainId] || '';
+const isWbnb = (a) => !!WBNB_ADDR && !!a && String(a).toLowerCase() === WBNB_ADDR.toLowerCase();
+const wbnbAbi = parseAbi(['function deposit() payable', 'function withdraw(uint256 wad)']);
+const BNB_GAS_RESERVE = 3n * 10n ** 15n;
+
+async function nativeSpare() {
+  if (!account) return 0n;
+  try { const n = await pub.getBalance({ address: account }); return n > BNB_GAS_RESERVE ? n - BNB_GAS_RESERVE : 0n; } catch { return 0n; }
+}
+
+function aliasPairs(list) {
+  if (!Array.isArray(list)) return list;
+  for (const p of list) if (p && isWbnb(p.base) && p.baseSymbol !== 'BNB') { p.wrappedSymbol = p.baseSymbol; p.baseSymbol = 'BNB'; }
+  return list;
+}
+
+async function withSpare(token, bal) { return isWbnb(token) ? bal + (await nativeSpare()) : bal; }
+
+async function ensureWrapped(token, amount) {
+  if (!isWbnb(token)) return;
+  const have = await pub.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account] });
+  if (have >= amount) return;
+  const need = amount - have;
+  if ((await nativeSpare()) < need) throw Object.assign(new Error('bnb-short'), { userMsg: t('wrap.short') });
+  try { setErr(t('wrap.wrapping')); } catch {}
+  const h = await sendContractTx({ address: WBNB_ADDR, abi: wbnbAbi, functionName: 'deposit', args: [], value: need, account });
+  await waitOk(h);
+}
+
+async function unwrapAllWbnb() {
+  const bal = await pub.readContract({ address: WBNB_ADDR, abi: erc20Abi, functionName: 'balanceOf', args: [account] });
+  if (bal <= 0n) return false;
+  const h = await sendContractTx({ address: WBNB_ADDR, abi: wbnbAbi, functionName: 'withdraw', args: [bal], account });
+  await waitOk(h);
+  return true;
+}
+
 async function ensureAllowance(token, amount) {
-  return ensureAllowanceTo(token, CONFIG.book, amount);
+  return ensureAllowanceTo(token, CONFIG.exchange, amount);
+}
+
+function orderMinMsg(qtyWei, notionalWei, minBaseQty, minNotional, price) {
+  const sym = curPair.baseSymbol || '';
+  const qs = curPair.quoteSymbol || 'USDT';
+  const minQtyH = Number(minBaseQty) / 10 ** decimalsBase;
+  const minNotH = Number(minNotional) / 10 ** decimalsQuote;
+
+  const needQty = Math.max(minQtyH, price > 0 ? minNotH / price : 0);
+  if (qtyWei < minBaseQty || notionalWei < minNotional) {
+    return t('order.tooSmall').replace('{n}', fmtPx(minNotH)).replace('{qs}', qs).replace('{b}', fmtPx(needQty * 1.0001)).replace('{s}', sym);
+  }
+  return '';
 }
 
 async function submitOrder() {
@@ -2354,13 +3807,16 @@ async function submitOrder() {
   const price = Number($('price').value);
   const qty = Number($('qty').value);
   if (!(price > 0) || !(qty > 0)) return setErr(t('order.badInput'));
+  if (!(await pairDecOk(curPair))) return setErr(t('err.decMismatch'));
   await refreshBalances().catch(() => {});
   const sf = balanceShortfall(price, qty);
   if (sf) return setErr(t(sf === 'quote' ? 'order.insufficientQuote' : 'order.insufficientBase'));
 
-  const lim = alignPrice(price, curPair);
+  const lim = alignPrice(price, curPair, side === 'buy' ? 'down' : 'up');
   const { num, den } = lim;
-  const qtyWei = parseUnits(String(qty), decimalsBase);
+  let qtyWei;
+  try { qtyWei = inputToWei($('qty').value, decimalsBase); } catch { return setErr(t('order.badInput')); }
+  if (qtyWei === 0n) return setErr(t('order.badInput'));
 
   const asks = book?.asks ?? [], bids = book?.bids ?? [];
   const crossDepth = side === 'buy'
@@ -2369,74 +3825,83 @@ async function submitOrder() {
 
   const _minBaseQty = BigInt(curPair.minBaseQty ?? '0');
   const _minNotional = BigInt(curPair.minNotional ?? '0');
-  const _notionalWei = (qtyWei * num) / den;
-  const restTooSmall = (w) => w < _minBaseQty || (w * num) / den < _minNotional;
-  if (crossDepth > 0) {
-
-  } else if (qtyWei < _minBaseQty) {
-    return setErr(t('order.minQty') + ' ' + fmt(Number(_minBaseQty) / 10 ** decimalsBase, 6) + ' ' + (curPair.baseSymbol || ''));
-  } else if (_notionalWei < _minNotional) {
-    return setErr(t('order.minNotional') + ' ' + fmt(Number(_minNotional) / 10 ** decimalsQuote, 2) + ' ' + (curPair.quoteSymbol || 'USDT'));
-  }
+  const ceilNotional = (w) => (w * num + den - 1n) / den;
+  const _notionalWei = ceilNotional(qtyWei);
+  const restTooSmall = (w) => w < _minBaseQty || ceilNotional(w) < _minNotional;
+  { const m = orderMinMsg(qtyWei, _notionalWei, _minBaseQty, _minNotional, price); if (m) return setErr(m); }
 
   const btn = $('submit');
   const prev = btn.textContent;
   btn.disabled = true;
   btn.textContent = t('order.submitBusy');
+  const clearDog = busyWatchdog(() => { btn.disabled = false; btn.textContent = prev; refreshSubmitLabel(); }, setErr);
 
   try {
 
-    let placeWei = qtyWei;
-    let skippedRest = false;
+    let takeFirst = [], minTakeOut = 0n, planned = 0n, skippedRest = false;
     if (crossDepth > 0) {
-      const r = await executeTake(side === 'buy', qtyWei, lim, price);
-      if (r.executed) {
-        const remainder = Math.max(0, qty - Math.min(qty, crossDepth));
-        placeWei = remainder > 0 ? parseUnits(remainder.toFixed(Math.min(8, decimalsBase)), decimalsBase) : 0n;
-      } else if (r.reason === 'self') {
+      const plan = await planTake(side === 'buy', qtyWei, lim, curPair);
+
+      if (plan.ok) { takeFirst = plan.refs; planned = plan.planned; minTakeOut = fullQtyMinOut(plan.minOut, plan.planned, qtyWei); }
+      else if (plan.reason === 'self') {
 
         return setErr(t('order.selfTrade'));
-      } else {
+      } else if (!window.confirm(t('order.crossNoPlanAsk'))) {
 
-        if (qtyWei < _minBaseQty) return setErr(t('order.minQty') + ' ' + fmt(Number(_minBaseQty) / 10 ** decimalsBase, 6) + ' ' + (curPair.baseSymbol || ''));
-        if (_notionalWei < _minNotional) return setErr(t('order.minNotional') + ' ' + fmt(Number(_minNotional) / 10 ** decimalsQuote, 2) + ' ' + (curPair.quoteSymbol || 'USDT'));
+        return setErr(t('order.crossNoPlan'));
       }
     }
+    const restWei = qtyWei > planned ? qtyWei - planned : 0n;
+    if (takeFirst.length && restWei > 0n && restTooSmall(restWei)) skippedRest = true;
 
-    if (placeWei > 0n && restTooSmall(placeWei)) { skippedRest = true; placeWei = 0n; }
-    if (placeWei > 0n) {
-      if (side === 'buy') {
-        const notional = (placeWei * num) / den;
-        const taxBps = BigInt(curPair.buyTaxBps ?? 0);
-        const feeBps = BigInt(curPair.takerFeeBps ?? 0);
-        const reserve = (notional * (taxBps + feeBps)) / 10000n + 1000n;
-        await ensureAllowance(curPair.quote, notional + reserve);
-        const hash = await sendContractTx({
-          address: CONFIG.book, abi: bookAbi, functionName: 'placeBuy',
-          args: [BigInt(curPair.pairId), placeWei, num, den, 0n], account,
-        });
-        await trackTx(hash, { success: t('tx.placed') });
-      } else {
-        await ensureAllowance(curPair.base, placeWei);
-        const hash = await sendContractTx({
-          address: CONFIG.book, abi: bookAbi, functionName: 'placeSell',
-          args: [BigInt(curPair.pairId), placeWei, num, den, 0n], account,
-        });
-        await trackTx(hash, { success: t('tx.placed') });
+    let need;
+    if (side === 'buy') {
+      const notional = (qtyWei * num + den - 1n) / den;
+      const taxBps = BigInt(curPair.buyTaxBps ?? 0);
+      const feeBps = BigInt(Math.max(Number(curPair.takerFeeBps ?? 0), Number(curPair.makerFeeBps ?? 0)));
+      need = notional + (notional * (taxBps + feeBps) + 9999n) / 10000n + 1000n;
+    } else {
+      need = qtyWei;
+    }
+    await ensureAllowance(side === 'buy' ? curPair.quote : curPair.base, need);
+    await ensureChainClock();
+    const pp = { pairId: BigInt(curPair.pairId), side: side === 'buy' ? 0 : 1, qty: qtyWei, priceNum: num, priceDen: den,
+      expiry: 0n, deadline: BigInt(Math.floor(chainNow()) + TX_DEADLINE_SEC), minTakeOut };
+
+    if (takeFirst.length) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await pub.simulateContract({ address: CONFIG.exchange, abi: bookAbi, functionName: 'placeOrder', args: [pp, takeFirst], account });
+          break;
+        } catch (e) {
+          const msg = ((e?.shortMessage || '') + ' ' + (e?.message || '')).toLowerCase();
+          if (!msg.includes('insufficientoutput') && !msg.includes('nothingfilled')) break;
+          if (attempt >= 1) throw Object.assign(new Error('quotes moved'), { userMsg: t('order.quotesMoved') });
+          const re = await planTake(side === 'buy', qtyWei, lim, curPair);
+          if (!re.ok) { takeFirst = []; pp.minTakeOut = 0n; break; }
+          takeFirst = re.refs; pp.minTakeOut = fullQtyMinOut(re.minOut, re.planned, qtyWei);
+        }
       }
     }
+    const hash = await sendContractTx({ address: CONFIG.exchange, abi: bookAbi, functionName: 'placeOrder', args: [pp, takeFirst], account });
+    const rc = await trackTx(hash, { success: t(takeFirst.length ? 'tx.success' : 'tx.placed') });
+    if (rc && rc.status !== 'success') throw Object.assign(new Error('place-reverted'), { userMsg: t('order.failGeneric') });
     $('qty').value = '';
-    await refreshBook();
-    await refreshOrders();
-    await refreshBalances();
-    if (skippedRest) setErr(t('order.restTooSmall') + ' ' + fmt(Number(_minNotional) / 10 ** decimalsQuote, 2) + ' ' + (curPair.quoteSymbol || 'USDT'));
+    await settleWithin(Promise.all([refreshBook(), refreshOrders(), refreshBalances()]));
+    if (skippedRest) setErr(t('order.restTooSmall') + ' ' + fmtPx(Number(_minNotional) / 10 ** decimalsQuote) + ' ' + (curPair.quoteSymbol || 'USDT'));
   } catch (e) {
     setErr(txErrMsg(e, t('order.failGeneric')));
   } finally {
+    clearDog();
     btn.disabled = false;
     btn.textContent = prev;
     refreshSubmitLabel();
   }
+}
+
+function fullQtyMinOut(minOut, planned, qty) {
+  if (!(minOut > 0n) || !(planned > 0n)) return 0n;
+  return (minOut * qty) / planned;
 }
 
 async function cancelOrder(id) {
@@ -2454,105 +3919,91 @@ async function cancelOrder(id) {
   }
 }
 
-async function executeTake(takerBuys, qtyWei, lim, limitPriceForReserve, pair = curPair) {
-  let plan = await planTake(takerBuys, qtyWei, lim, pair);
+async function executeTake(takerBuys, qtyWei, lim, limitPriceForReserve, pair = curPair, opts = {}) {
+  let plan = await planTake(takerBuys, qtyWei, lim, pair, opts);
   if (!plan.ok) return { executed: false, reason: plan.reason };
-  const { payToken, reserve } = plan;
-  if (CONFIG.router) {
 
-    let approved = false;
-    if (plan.aIds.length > 0) approved = (await ensureAllowanceTo(payToken, CONFIG.book, reserve)) || approved;
-    if (plan.quotes.length > 0) approved = (await ensureAllowanceTo(payToken, CONFIG.settler, reserve)) || approved;
-
-    if (approved) {
-      plan = await planTake(takerBuys, qtyWei, lim, pair);
-      if (!plan.ok) return { executed: false, reason: plan.reason };
-      if (plan.aIds.length > 0) await ensureAllowanceTo(payToken, CONFIG.book, reserve);
-      if (plan.quotes.length > 0) await ensureAllowanceTo(payToken, CONFIG.settler, reserve);
-    }
-
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await pub.simulateContract({ address: CONFIG.router, abi: routerAbi, functionName: 'takeMixed', args: [plan.pr], account });
-        break;
-      } catch (e) {
-        const msg = ((e?.shortMessage || '') + ' ' + (e?.message || '')).toLowerCase();
-        const stale = msg.includes('0x3482428a') || msg.includes('nothingfilled');
-        const expired = msg.includes('0x203d82d8') || msg.includes('expired');
-        if (!stale && !expired) break;
-        if (expired) chainClockAt = 0;
-        if (attempt >= 1) throw Object.assign(new Error('quotes moved'), { userMsg: t('order.quotesMoved') });
-        plan = await planTake(takerBuys, qtyWei, lim, pair);
-        if (!plan.ok) return { executed: false, reason: plan.reason };
-      }
-    }
-    const hash = await sendContractTx({ address: CONFIG.router, abi: routerAbi, functionName: 'takeMixed', args: [plan.pr], account });
-
-    const rc = await trackTx(hash);
-    if (rc?.status !== 'success') throw Object.assign(new Error('take-reverted'), { userMsg: t('order.noFill') });
-    return { executed: true, hash };
-  } else {
-    await ensureAllowanceTo(payToken, CONFIG.book, reserve);
-    const hash = await sendContractTx({
-
-      address: CONFIG.book, abi: parseAbi(['function takeOrdersMin(uint256 pairId, bool takerBuys, uint256 maxBaseQty, uint256 limitPriceNum, uint256 limitPriceDen, uint256[] makerIds, uint256 deadline, uint256 minTakerOut) returns (uint256)']),
-      functionName: 'takeOrdersMin',
-      args: [BigInt(pair.pairId), takerBuys, qtyWei, lim.num, lim.den, plan.aIds, plan.deadline, plan.pr.minTakerOut], account,
-    });
-    const rc = await trackTx(hash);
-    if (rc?.status !== 'success') throw Object.assign(new Error('take-reverted'), { userMsg: t('order.noFill') });
+  if (await ensureAllowanceTo(plan.payToken, CONFIG.exchange, plan.reserve)) {
+    plan = await planTake(takerBuys, qtyWei, lim, pair, opts);
+    if (!plan.ok) return { executed: false, reason: plan.reason };
   }
-  return { executed: true };
+
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await pub.simulateContract({ address: CONFIG.exchange, abi: bookAbi, functionName: 'take', args: [plan.tp, plan.refs], account });
+      break;
+    } catch (e) {
+      const msg = ((e?.shortMessage || '') + ' ' + (e?.message || '')).toLowerCase();
+      const stale = msg.includes('nothingfilled') || msg.includes('insufficientoutput');
+      const expired = msg.includes('expired');
+      if (!stale && !expired) break;
+      if (expired) chainClockAt = 0;
+      if (attempt >= 1) throw Object.assign(new Error('quotes moved'), { userMsg: t('order.quotesMoved') });
+      plan = await planTake(takerBuys, qtyWei, lim, pair, opts);
+      if (!plan.ok) return { executed: false, reason: plan.reason };
+    }
+  }
+
+  const outToken = takerBuys ? pair.base : pair.quote;
+  let outBefore = null;
+  try { outBefore = await pub.readContract({ address: outToken, abi: erc20Abi, functionName: 'balanceOf', args: [account] }); } catch {}
+  const hash = await sendContractTx({ address: CONFIG.exchange, abi: bookAbi, functionName: 'take', args: [plan.tp, plan.refs], account });
+  const rc = await trackTx(hash);
+  if (rc?.status !== 'success') throw Object.assign(new Error('take-reverted'), { userMsg: t('order.noFill') });
+  let received = null;
+  if (outBefore !== null) {
+    try {
+      const after = await pub.readContract({ address: outToken, abi: erc20Abi, functionName: 'balanceOf', args: [account], blockNumber: rc.blockNumber });
+      if (after >= outBefore) received = after - outBefore;
+    } catch {}
+  }
+  return { executed: true, hash, received };
 }
 
-async function planTake(takerBuys, qtyWei, lim, pair) {
+async function planTake(takerBuys, qtyWei, lim, pair, opts = {}) {
   const [aRes, bRes] = await Promise.all([
     fetch(`${CONFIG.apiBase}/open-orders?pairId=${pair.pairId}`).then((r) => r.json()).catch(() => ({ orders: [] })),
     fetch(`${CONFIG.apiBase}/signed-quotes?pairId=${pair.pairId}`).then((r) => r.json()).catch(() => ({ quotes: [] })),
   ]);
   const wantMakerSide = takerBuys ? 'sell' : 'buy';
+  const me = (account || '').toLowerCase();
+  const limNum = BigInt(lim.num), limDen = BigInt(lim.den);
+  const rawOk = (pn, pd) => takerBuys ? pn * limDen <= limNum * pd : pn * limDen >= limNum * pd;
+  const lv = [];
+  let selfSkipped = 0;
+  for (const o of aRes.orders ?? []) {
+    if (o.side !== wantMakerSide) continue;
+    const pn = BigInt(o.priceNum ?? 0), pd = BigInt(o.priceDen ?? 0);
+    if (pd === 0n || !rawOk(pn, pd)) continue;
+    if ((o.owner || '').toLowerCase() === me) { selfSkipped++; continue; }
+    lv.push({ pn, pd, avail: BigInt(o.remainingBaseQty), ref: { kind: 0, id: BigInt(o.id), q: EMPTY_QUOTE, sig: '0x' } });
+  }
+  for (const q of bRes.quotes ?? []) {
+    if ((q.side === 1 ? 'sell' : 'buy') !== wantMakerSide) continue;
+    const pn = BigInt(q.quote.priceNum), pd = BigInt(q.quote.priceDen);
+    if (pd === 0n || !rawOk(pn, pd)) continue;
+    if ((q.quote.maker || '').toLowerCase() === me) { selfSkipped++; continue; }
+    lv.push({ pn, pd, avail: BigInt(q.availableBase), ref: { kind: 1, id: 0n, sig: q.signature, q: {
+      maker: q.quote.maker, pairId: BigInt(q.quote.pairId), side: Number(q.quote.side), priceNum: pn, priceDen: pd,
+      baseQty: BigInt(q.quote.baseQty), expiry: BigInt(q.quote.expiry), nonce: BigInt(q.quote.nonce), salt: BigInt(q.quote.salt), postOnly: q.quote.postOnly === true } } });
+  }
+  if (!lv.length) return { ok: false, reason: selfSkipped > 0 ? 'self' : 'empty' };
 
-  const limH = lim.human ?? (Number(lim.num) / Number(lim.den)) / 10 ** (lim.shift ?? 0);
-  const priceOk = (p) => takerBuys ? p <= limH * (1 + 1e-9) : p >= limH * (1 - 1e-9);
-  const rawOk = (pn, pd) => takerBuys ? pn * lim.den <= lim.num * pd : pn * lim.den >= lim.num * pd;
+  lv.sort((x, y) => { const a = x.pn * y.pd, b = y.pn * x.pd; return a === b ? 0 : ((a < b) === takerBuys ? -1 : 1); });
 
-  const acctLc0 = (account || '').toLowerCase();
-  const aCross = (aRes.orders ?? []).filter((o) => o.side === wantMakerSide && priceOk(o.price));
-
-  const aSelf = aCross.filter((o) => (o.owner || '').toLowerCase() === acctLc0).length;
-  const aOrders = aCross
-    .filter((o) => (o.owner || '').toLowerCase() !== acctLc0)
-    .sort((x, y) => takerBuys ? x.price - y.price : y.price - x.price);
-  const aIds = aOrders.map((o) => BigInt(o.id));
-  const maxA = aOrders.reduce((s, o) => s + BigInt(o.remainingBaseQty), 0n);
-
-  const bMatched = (bRes.quotes ?? [])
-    .filter((q) => (q.side === 1 ? 'sell' : 'buy') === wantMakerSide && rawOk(BigInt(q.quote.priceNum), BigInt(q.quote.priceDen)))
-    .sort((x, y) => {
-
-      const a = BigInt(x.quote.priceNum) * BigInt(y.quote.priceDen), b = BigInt(y.quote.priceNum) * BigInt(x.quote.priceDen);
-      return a === b ? 0 : ((a < b) === takerBuys ? -1 : 1);
-    });
-
-  const acctLc = (account || '').toLowerCase();
-  const bQuotes = bMatched.filter((q) => (q.quote.maker || '').toLowerCase() !== acctLc);
-  const selfSkipped = bMatched.length - bQuotes.length + aSelf;
-  const quotes = bQuotes.map((q) => ({
-    maker: q.quote.maker, pairId: BigInt(q.quote.pairId), side: q.quote.side,
-    priceNum: BigInt(q.quote.priceNum), priceDen: BigInt(q.quote.priceDen), baseQty: BigInt(q.quote.baseQty),
-    expiry: BigInt(q.quote.expiry), nonce: BigInt(q.quote.nonce), salt: BigInt(q.quote.salt),
-  }));
-  const sigs = bQuotes.map((q) => q.signature);
-  const maxB = bQuotes.reduce((s, q) => s + BigInt(q.availableBase), 0n);
-
-  if (aIds.length === 0 && quotes.length === 0) return { ok: false, reason: selfSkipped > 0 ? 'self' : 'empty' };
+  let need = qtyWei, planned = 0n, cut = lv.length;
+  for (let i = 0; i < lv.length; i++) {
+    if (need === 0n) { cut = opts.noBackup ? i : Math.min(lv.length, i + 10); break; }
+    const take = lv[i].avail < need ? lv[i].avail : need;
+    need -= take; planned += take;
+  }
+  const refs = lv.slice(0, cut).map((x) => x.ref);
 
   const payToken = takerBuys ? pair.quote : pair.base;
 
   let reserve;
   if (takerBuys) {
-    const num = BigInt(lim.num), den = BigInt(lim.den);
-    const notional = (qtyWei * num + den - 1n) / den;
+    const notional = (qtyWei * limNum + limDen - 1n) / limDen;
     const feeBps = BigInt(Math.floor(Number(pair?.takerFeeBps ?? 30)));
     const buyTax = BigInt(Math.floor(Number(pair?.buyTaxBps ?? 0)));
     reserve = notional + (notional * (feeBps + buyTax) + 9999n) / 10000n + 1000n;
@@ -2560,30 +4011,25 @@ async function planTake(takerBuys, qtyWei, lim, pair) {
     reserve = qtyWei;
   }
   await ensureChainClock();
-  const deadline = BigInt(Math.floor(chainNow()) + 600);
+  const deadline = BigInt(Math.floor(chainNow()) + TX_DEADLINE_SEC);
 
-  const onchainFill = maxA < qtyWei ? maxA : qtyWei;
-  const remForSigned = qtyWei > onchainFill ? qtyWei - onchainFill : 0n;
-
-  const plannedFill = onchainFill + (maxB < remForSigned ? maxB : remForSigned);
   const xferTax = pair?.taxProbed ? Number(pair?.baseTransferTaxBps ?? 0) : 0;
   const buyTaxBps = Math.max(Number(pair?.buyTaxBps ?? 0), Number(pair?.sdxBuyBps ?? 0)) + xferTax;
   const sellTaxBps = Math.max(Number(pair?.sellTaxBps ?? 0), Number(pair?.sdxSellBps ?? 0)) + xferTax;
   const takerFee = Number(pair?.takerFeeBps ?? 0);
   const keepBps = BigInt(Math.max(0, Math.floor((10000 - (takerBuys ? buyTaxBps : sellTaxBps + takerFee)) * 0.99)));
-  const minOut = (takerBuys
-    ? (plannedFill * keepBps) / 10000n
-    : (((plannedFill * BigInt(lim.num)) / BigInt(lim.den)) * keepBps) / 10000n) || 1n;
-  const pr = {
-    pairId: BigInt(pair.pairId), takerBuys, limitNum: lim.num, limitDen: lim.den, deadline,
-    maxOnchainBase: onchainFill,
-    onchainMakerIds: aIds,
-    maxSignedBase: maxB < remForSigned ? maxB : remForSigned,
-    quotes, signatures: sigs,
-    maxTotalBase: qtyWei,
-    minTakerOut: minOut,
-  };
-  return { ok: true, aIds, quotes, payToken, reserve, deadline, pr };
+  let minOut = (takerBuys
+    ? (planned * keepBps) / 10000n
+    : (((planned * limNum) / limDen) * keepBps) / 10000n) || 1n;
+  if (opts.expectedGross != null && opts.slipBps != null) {
+    const keepRaw = BigInt(Math.max(0, Math.floor(10000 - (takerBuys ? buyTaxBps : sellTaxBps + takerFee))));
+    const strict = (BigInt(opts.expectedGross) * keepRaw * BigInt(10000 - Math.floor(opts.slipBps))) / 100000000n;
+    if (strict > minOut) minOut = strict;
+  }
+
+  const maxPayIn = opts.maxPayIn != null ? BigInt(opts.maxPayIn) : reserve;
+  const tp = { pairId: BigInt(pair.pairId), takerBuys, maxBaseQty: qtyWei, limitNum: limNum, limitDen: limDen, minTakerOut: fullQtyMinOut(minOut, planned, qtyWei) || 1n, deadline, minBaseFill: 0n, maxPayIn };
+  return { ok: true, refs, tp, payToken, reserve, deadline, planned, minOut, selfSkipped };
 }
 
 async function marketTake() {
@@ -2593,27 +4039,31 @@ async function marketTake() {
   if (!(qty > 0)) return setErr(t('order.badInput'));
 
   const takerBuys = side === 'buy';
-  const qtyWei = parseUnits(String(qty), decimalsBase);
+  let qtyWei;
+  try { qtyWei = inputToWei($('qty').value, decimalsBase); } catch { return setErr(t('order.badInput')); }
+  if (qtyWei === 0n) return setErr(t('order.badInput'));
 
   const bestOpp = takerBuys ? book.asks?.[0]?.price : book.bids?.[0]?.price;
   if (!(bestOpp > 0)) return setErr(t('order.noBookForMarket'));
   await refreshBalances().catch(() => {});
   { const sf = balanceShortfall(bestOpp, qty); if (sf) return setErr(t(sf === 'quote' ? 'order.insufficientQuote' : 'order.insufficientBase')); }
-  const effPrice = takerBuys ? bestOpp * 1.01 : bestOpp * 0.99;
+  const effPrice = takerBuys ? bestOpp * (1 + MARKET_SLIP_BPS / 10000) : bestOpp * (1 - MARKET_SLIP_BPS / 10000);
   const lim = alignPrice(effPrice, curPair);
 
   const btn = $('submit');
   const prev = btn.textContent;
   btn.disabled = true;
   btn.textContent = t('order.submitBusy');
+  const clearDog = busyWatchdog(() => { btn.disabled = false; btn.textContent = prev; refreshSubmitLabel(); }, setErr);
   try {
     const r = await executeTake(takerBuys, qtyWei, lim, effPrice);
     if (!r.executed) return setErr(r.reason === 'self' ? t('order.selfTrade') : t('order.noCrossable'));
-    $('qty').value = '';
-    await refreshBook(); await refreshOrders(); await refreshBalances(); await refreshTrades();
+    $('qty').value = ''; if ($('total')) $('total').value = '';
+    await settleWithin(Promise.all([refreshBook(), refreshOrders(), refreshBalances(), refreshTrades()]));
   } catch (e) {
     setErr(txErrMsg(e, t('tx.failed')));
   } finally {
+    clearDog();
     btn.disabled = false;
     btn.textContent = prev;
     refreshSubmitLabel();
@@ -2621,20 +4071,37 @@ async function marketTake() {
 }
 
 async function ensureAllowanceTo(token, spender, amount) {
+  await ensureWrapped(token, amount);
   const cur = await pub.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [account, spender] });
   if (cur >= amount) return false;
   setErr(t('order.approving'));
 
-  const hash = await sendContractTx({
+  let hash = null, rcpt = null, sendErr = null, stop = false;
+  const sending = sendContractTx({
     address: token, abi: erc20Abi, functionName: 'approve', args: [spender, amount], account,
-  });
-  const rcpt = await waitOk(hash);
+  }).then((h) => { hash = h; }, (e) => { sendErr = e; });
+  const sawAllowance = (async () => {
+    while (!stop) {
+      await new Promise((r) => setTimeout(r, 2500));
+      if (stop) return false;
+      try {
+        const now = await pub.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [account, spender] });
+        if (now >= amount) return true;
+      } catch {}
+    }
+    return false;
+  })();
+  await Promise.race([sending, sawAllowance]);
+  stop = true;
+  if (sendErr) throw sendErr;
+  if (hash) rcpt = await waitOk(hash);
+  else await new Promise((r) => setTimeout(r, 3000));
   setErr(t('order.approveSync'));
   const until = Date.now() + 20_000;
   while (Date.now() < until) {
     try {
       const head = await pub.getBlockNumber();
-      if (head >= rcpt.blockNumber + 2n) {
+      if (!rcpt || head >= rcpt.blockNumber + 2n) {
         const now = await pub.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [account, spender], blockNumber: head });
         if (now >= amount) break;
       }
@@ -2680,20 +4147,21 @@ function renderSwapSide() {
 
 let swapPayBal = 0, swapBalLoaded = false;
 
-async function refreshSwapBal() {
+let swapBalAt = 0;
+async function refreshSwapBal(silent) {
   const el = $('swapPayBal'); if (!el) return;
-  swapPayBal = 0; swapBalLoaded = false; el.innerHTML = '';
+  if (!silent) { swapPayBal = 0; swapBalLoaded = false; el.innerHTML = ''; }
   if (!account || !swapPair) return;
   try {
     const buy = swapSide === 'buy';
     const tok = buy ? (CONFIG.quoteToken || swapPair.quote) : swapPair.base;
     const dec = buy ? await usdtDecimals() : Number(swapPair.baseDecimals ?? 18);
     const bal = await readFresh({ address: tok, abi: erc20Abi, functionName: 'balanceOf', args: [account] });
-    swapPayBal = Number(bal) / 10 ** dec;
-    swapBalLoaded = true;
+    swapPayBal = Number(await withSpare(tok, bal)) / 10 ** dec;
+    swapBalLoaded = true; swapBalAt = Date.now();
     swapPreview();
     el.innerHTML = `${esc(t('pool.bal').replace('{n}', fmt(swapPayBal, buy ? 2 : 4)))} <a class="bal-max" id="swapMax">${esc(t('ui.max'))}</a>`;
-  } catch { el.innerHTML = ''; }
+  } catch { if (!silent) el.innerHTML = ''; }
 }
 
 async function loadSwapBook() {
@@ -2737,6 +4205,8 @@ const _swapFmt = (n, d) => Number(n).toLocaleString('en-US', { maximumFractionDi
 async function swapPreview() {
   const amt = Number($('swapPay') && $('swapPay').value);
   if ($('swapSubmit')) $('swapSubmit').disabled = !!(amt > 0 && swapBalShort(amt));
+
+  if (amt > 0 && swapBalShort(amt) && Date.now() - swapBalAt > 3000) { swapBalAt = Date.now(); refreshSwapBal(true); }
   const g = $('swapGet'), st = $('swapStats');
   if (!swapPair || !(amt > 0)) {
     if (g) g.value = '';
@@ -2755,7 +4225,7 @@ async function swapPreview() {
   const short = swapBalShort(amt);
 
   const xferTax = swapPair.taxProbed ? Number(swapPair.baseTransferTaxBps ?? 0) : 0;
-  const getAmt = (swapSide === 'buy' ? r.base : r.quote) * (1 - xferTax / 10000);
+  const getAmt = (swapSide === 'buy' ? r.base : r.quote) * swapKeepBps(swapPair, swapSide === 'buy') / 10000;
   const minGet = getAmt * (1 - swapSlipBps / 10000);
   if (g) g.value = _swapFmt(getAmt, 6);
   if (st) {
@@ -2763,7 +4233,8 @@ async function swapPreview() {
     st.innerHTML =
       `<div><span>${t('swap.avgPrice')}</span><b>${_swapFmt(r.avg, 8)} USDT</b></div>` +
       `<div><span>${t('swap.impact')}</span><b class="${r.impact > 0.05 ? 'swap-hi' : ''}">${(r.impact * 100).toFixed(2)}%</b></div>` +
-      `<div><span>${t('swap.minGet')}</span><b>${_swapFmt(minGet, 6)} ${getSym}</b></div>` +
+      `<div><span>${t('swap.minGet')}</span><b>${_swapFmt(minGet, 6)} ${esc(getSym)}</b></div>` +
+      (swapSide === 'buy' ? `<div><span>${t('swap.maxPay')}</span><b>${_swapFmt(swapMaxPay(r, swapPair), 6)} USDT</b></div>` : '') +
       `<div><span>${t('swap.route')}</span><b>${esc(t('swap.routeVal').replace('{n}', String(r.levels)).replace('{src}', t(r.src === 'both' ? 'swap.srcBoth' : r.src === 'mm' ? 'swap.srcMm' : 'swap.srcBook')))}</b></div>` +
       `<div><span>${t('swap.fee')}</span><b>${(feeBps / 100).toFixed(2)}%</b></div>` +
       (xferTax > 0 ? `<div><span>${t('swap.transferTax')}</span><b class="swap-hi">${(xferTax / 100).toFixed(2)}%</b></div>` : (!swapPair.taxProbed ? `<div class="swap-note">${t('swap.taxUnknown')}</div>` : '')) +
@@ -2771,6 +4242,19 @@ async function swapPreview() {
       (short ? `<div class="swap-warn">${esc(short)}</div>` : '') +
       `<div class="swap-note">${t('order.estMarket')}</div>`;
   }
+}
+
+function swapMaxPay(r, pair, amt) {
+  const fee = Number(pair?.takerFeeBps ?? 30), tax = Number(pair?.buyTaxBps ?? 0);
+  const spend = amt != null ? Math.min(amt, r.quote) : r.quote;
+  return spend * (1 + (fee + tax) / 10000) * (1 + swapSlipBps / 10000);
+}
+
+function swapKeepBps(pair, buy) {
+  const xfer = pair?.taxProbed ? Number(pair?.baseTransferTaxBps ?? 0) : 0;
+  const tax = buy ? Math.max(Number(pair?.buyTaxBps ?? 0), Number(pair?.sdxBuyBps ?? 0))
+    : Math.max(Number(pair?.sellTaxBps ?? 0), Number(pair?.sdxSellBps ?? 0)) + Number(pair?.takerFeeBps ?? 0);
+  return Math.max(0, 10000 - xfer - tax);
 }
 
 function swapBalShort(amt) {
@@ -2788,8 +4272,10 @@ async function doSwap() {
   setSwapErr('');
   if (!account) return setSwapErr(t('order.needWallet'));
   if (!swapPair) return setSwapErr(t('swap.selectToken'));
+  if (!(await pairDecOk(swapPair))) return setSwapErr(t('err.decMismatch'));
   const amt = Number($('swapPay').value);
   if (!(amt > 0)) return setSwapErr(t('swap.badAmount'));
+  if (swapBalShort(amt)) await refreshSwapBal(true);
   { const short = swapBalShort(amt); if (short) return setSwapErr(short); }
   await loadSwapBook();
   const r = walkSwap(swapSide === 'buy', amt, swapBook.bids, swapBook.asks);
@@ -2807,18 +4293,28 @@ async function doSwap() {
 
   const btn = $('swapSubmit'); const prev = btn.textContent;
   btn.disabled = true; btn.textContent = t('swap.submitting');
+  const restoreSwap = () => { btn.disabled = false; btn.textContent = swapSide === 'buy' ? t('swap.btnBuy') : t('swap.btnSell'); };
+  const clearDog = busyWatchdog(restoreSwap, setSwapErr);
   try {
-    const res = await executeTake(takerBuys, qtyWei, lim, effPrice, swapPair);
+    const qd = Number(swapPair.quoteDecimals ?? 18);
+    const gross = takerBuys ? qtyWei : parseUnits(r.quote.toFixed(Math.min(qd, 8)), qd);
+
+    const maxPayIn = takerBuys ? parseUnits(swapMaxPay(r, swapPair, amt).toFixed(Math.min(qd, 8)), qd) : qtyWei;
+    const res = await executeTake(takerBuys, qtyWei, lim, effPrice, swapPair, { expectedGross: gross, slipBps: swapSlipBps, noBackup: true, maxPayIn });
     if (!res.executed) return setSwapErr(res.reason === 'self' ? t('order.selfTrade') : t('swap.noLiq'));
+    const gotDec = takerBuys ? bd : qd;
+    const got = res.received != null ? Number(res.received) / 10 ** gotDec : (takerBuys ? r.base : r.quote);
     addSwapRecent({ ts: Date.now(), side: swapSide, pay: amt, paySym: takerBuys ? 'USDT' : (swapPair.baseSymbol || ''),
-      get: takerBuys ? r.base : r.quote, getSym: takerBuys ? (swapPair.baseSymbol || '') : 'USDT', hash: res.hash || '' });
+      get: got, getSym: takerBuys ? (swapPair.baseSymbol || '') : 'USDT', hash: res.hash || '' });
     $('swapPay').value = ''; if ($('swapGet')) $('swapGet').value = '';
     setSwapErr(t('swap.done'), true);
     swapPreview();
+    settleWithin(refreshSwapBal(true));
   } catch (e) {
     setSwapErr(txErrMsg(e, t('tx.failed')));
   } finally {
-    btn.disabled = false; btn.textContent = swapSide === 'buy' ? t('swap.btnBuy') : t('swap.btnSell');
+    clearDog();
+    restoreSwap();
   }
 }
 
@@ -2834,7 +4330,7 @@ function renderSwapRecent() {
   const a = account ? getSwapRecent() : [];
   box.hidden = a.length === 0;
   el.innerHTML = a.map((x) => `<div class="sr-row">
-    <span class="side-tag ${x.side}">${x.side === 'buy' ? t('swap.buy') : t('swap.sell')}</span>
+    <span class="side-tag ${sideCls(x.side)}">${x.side === 'buy' ? t('swap.buy') : t('swap.sell')}</span>
     <span class="sr-amt">${_swapFmt(x.pay, 6)} ${esc(x.paySym)} → ${_swapFmt(x.get, 6)} ${esc(x.getSym)}</span>
     <span class="sr-t">${esc(fmtTime(x.ts))}</span>
     ${x.hash ? `<a class="sr-link" href="${esc(bscscanTx(x.hash))}" target="_blank" rel="noopener">${esc(short(x.hash))}</a>` : ''}
@@ -2851,7 +4347,12 @@ function bindSwap() {
     swapPair = pairs.find((p) => p.pairId === $('swapToken').value) ?? swapPair;
     renderSwapSide(); setSwapErr(''); swapPreview();
   });
-  if ($('swapPay')) $('swapPay').addEventListener('input', () => swapPreview());
+  if ($('swapPay')) $('swapPay').addEventListener('input', (e) => {
+
+    const msg = cleanNumInput(e.target, swapSide === 'buy' ? 6 : Math.min(8, Number(swapPair?.baseDecimals ?? 18)));
+    setSwapErr(msg);
+    swapPreview();
+  });
   for (const b of document.querySelectorAll('#swapSideTabs button')) b.onclick = () => { swapSide = b.dataset.sside; renderSwapSide(); setSwapErr(''); swapPreview(); };
   for (const b of document.querySelectorAll('#swapSlip button')) b.onclick = () => { swapSlipBps = Number(b.dataset.slip); renderSwapSide(); swapPreview(); };
   if ($('swapFlip')) $('swapFlip').onclick = () => { swapSide = swapSide === 'buy' ? 'sell' : 'buy'; renderSwapSide(); setSwapErr(''); swapPreview(); };
@@ -2863,13 +4364,6 @@ function bindSwap() {
   });
 
   document.addEventListener('click', (e) => {
-    const pm = e.target.closest('[data-poolmax]');
-    if (pm) {
-      const side = pm.dataset.poolmax;
-      if (side === 'base' && $('poolBaseAmt')) { $('poolBaseAmt').value = floorFix(poolBal.base, Math.min(pool.decimals ?? 6, 8)); poolRecalc('base'); poolRenderPreview(); }
-      else if (side === 'quote' && $('poolQuoteAmt')) { $('poolQuoteAmt').value = floorFix(poolBal.quote, 2); poolRecalc('quote'); poolRenderPreview(); }
-      return;
-    }
     if (e.target.closest('#swapMax') && $('swapPay')) {
 
       const fee = Number(swapPair?.takerFeeBps ?? 30) / 10000;
@@ -2880,7 +4374,7 @@ function bindSwap() {
 }
 
 const ROUTES = {
-  home: 'viewHome', markets: 'viewMarkets', token: 'viewToken',
+  home: 'viewHome', markets: 'viewMarkets', token: 'viewToken', info: 'viewInfo',
   trade: 'viewTrade', swap: 'viewSwap', pool: 'viewPool', mm: 'viewMM', referral: 'viewReferral', notfound: 'viewNotFound',
   account: 'viewAccount',
 };
@@ -2898,14 +4392,15 @@ function parseRoute() {
 }
 
 function pairSlug(pairId) {
-  const p = pairs.find((x) => String(x.pairId) === String(pairId));
+  const p = pairs.find((x) => String(x.pairId) === String(pairId)) || allPairs.find((x) => String(x.pairId) === String(pairId));
   return p?.base || String(pairId);
 }
 
 function pairIdFromSlug(slug) {
   if (!slug) return null;
   if (/^0x[0-9a-fA-F]{40}$/.test(slug)) {
-    const p = pairs.find((x) => (x.base || '').toLowerCase() === slug.toLowerCase());
+    const s = slug.toLowerCase();
+    const p = pairs.find((x) => (x.base || '').toLowerCase() === s) || allPairs.find((x) => (x.base || '').toLowerCase() === s);
     return p ? String(p.pairId) : null;
   }
   return String(slug);
@@ -2914,13 +4409,13 @@ function pairIdFromSlug(slug) {
 function navTo(path) {
   const { base } = parseRoute();
 
-  path = String(path).replace(/^\/(trade|token)\/([^/?#]+)/, (m, v, slug) => (/^0x/i.test(slug) ? m : `/${v}/${pairSlug(slug)}`));
+  path = String(path).replace(/^\/(trade|token|info)\/([^/?#]+)/, (m, v, slug) => (/^0x/i.test(slug) ? m : `/${v}/${pairSlug(slug)}`));
   history.pushState({}, '', (base && path[0] === '/') ? base + path : path);
   router();
 }
 
 async function router() {
-  const { base, name, arg } = parseRoute();
+  let { base, name, arg } = parseRoute();
 
   if (name === 'list') {
     history.replaceState({}, '', (base ? base : '') + '/pool');
@@ -2933,7 +4428,7 @@ async function router() {
   }
 
   let pid = null;
-  if ((name === 'trade' || name === 'token') && arg) {
+  if ((name === 'trade' || name === 'token' || name === 'info') && arg) {
     pid = pairIdFromSlug(arg);
     if (pairs.length && pid && !/^0x/i.test(arg)) {
       const slug = pairSlug(pid);
@@ -2957,7 +4452,12 @@ async function router() {
   window.scrollTo({ top: 0 });
   if (view === 'home') renderHome();
   else if (view === 'markets') refreshMarkets();
-  else if (view === 'token') { if (pairs.length || !arg) Promise.resolve(renderToken(pid)).finally(setTitle); }
+  else if (view === 'token') {
+
+    if (arg && pairsLoaded && !pairs.some((p) => String(p.pairId) === String(pid))) showNotFound();
+    else if (pairs.length || !arg) Promise.resolve(renderToken(pid)).finally(setTitle);
+  }
+  else if (view === 'info') { if (pairsLoaded || !arg) renderInfoPage(pid); }
   else if (view === 'trade') {
     if (arg) {
       if (pairs.length) {
@@ -2981,7 +4481,7 @@ async function router() {
     if (account && curPair && !arg) { refreshBalances().catch(() => {}); refreshOrders(); refreshTrades(); }
   }
   else if (view === 'swap') initSwap();
-  else if (view === 'pool') initPool(arg === 'mine' ? 'mine' : 'add');
+  else if (view === 'pool') initPool(arg || 'list');
   else if (view === 'account') initAccount();
   else if (view === 'mm') initMM();
   else if (view === 'referral') refreshReferral();
@@ -2994,7 +4494,7 @@ let _marketCache = null;
 async function fetchMarketData() {
   const [tk, pr] = await Promise.all([
     fetch(api('/public/tickers')).then((r) => r.json()).catch(() => []),
-    fetch(api('/pairs')).then((r) => r.json()).catch(() => []),
+    fetch(api('/pairs')).then((r) => r.json()).then(aliasPairs).catch(() => []),
   ]);
   const byId = {};
   for (const p of pr) byId[String(p.pairId)] = p;
@@ -3006,22 +4506,23 @@ async function fetchMarketData() {
     const p = byId[String(tkr.pool_id)] || {};
     rows.push({
       pairId: String(tkr.pool_id),
-      sym: `${tkr.base_currency || '?'}/${tkr.target_currency || 'USDT'}`,
-      baseSym: tkr.base_currency || '?',
+
+      sym: `${p.baseSymbol || tkr.base_currency || '?'}/${p.quoteSymbol || tkr.target_currency || 'USDT'}`,
+      baseSym: p.baseSymbol || tkr.base_currency || '?',
       logo: p.logo || null, displayName: p.displayName || null,
       price: Number(tkr.last_price) || 0,
       changePct: tkr.price_change_ready === false ? null : (Number(tkr.price_change_percent) || 0),
       high: Number(tkr.high) || 0, low: Number(tkr.low) || 0,
       vol: Number(tkr.target_volume) || 0,
       feeBps: p.takerFeeBps ?? 10, openOrders: Number(p.openOrders ?? 0),
-      isOpen: p.isOpen !== false, openTime: Number(p.openTime ?? 0),
+      isOpen: p.isOpen !== false, openTime: Number(p.openTime ?? 0), paused: p.paused === true,
     });
   }
   if (!rows.length && pr.length) {
     for (const p of pr) { if (!completeIds.has(String(p.pairId))) continue; rows.push({
       pairId: String(p.pairId), sym: `${p.baseSymbol || '?'}/${p.quoteSymbol || 'USDT'}`, baseSym: p.baseSymbol || '?',
       logo: p.logo || null, displayName: p.displayName || null, price: 0, changePct: null, vol: 0,
-      feeBps: p.takerFeeBps ?? 10, openOrders: Number(p.openOrders ?? 0), isOpen: p.isOpen !== false, openTime: Number(p.openTime ?? 0),
+      feeBps: p.takerFeeBps ?? 10, openOrders: Number(p.openOrders ?? 0), isOpen: p.isOpen !== false, openTime: Number(p.openTime ?? 0), paused: p.paused === true,
     }); }
   }
   _marketCache = rows;
@@ -3067,7 +4568,7 @@ function renderMarketRows(rows, tbodyId) {
   tb.innerHTML = rows.map((r) => {
     const { txt: chg, cls: chgCls } = chgView(r.changePct);
     const [base, quote] = r.sym.split('/');
-    const soon = r.isOpen ? '' : ` <span class="mk-soon">${esc(t('mkt.notOpen'))}</span>`;
+    const soon = r.paused ? ` <span class="mk-soon mk-paused">${esc(t('mkt.paused'))}</span>` : r.isOpen ? '' : ` <span class="mk-soon">${esc(t('mkt.notOpen'))}</span>`;
     return `<tr data-token="${esc(r.pairId)}">
       <td class="m-pc">${logoHtml(r)}<span class="m-pn"><span><b>${esc(base)}</b><i>/${esc(quote || 'USDT')}</i>${soon}</span><em>Vol ${fmtCompact(r.vol)}</em></span></td>
       <td class="m-px">${fmtPx(r.price)}</td>
@@ -3225,8 +4726,187 @@ async function refreshHomeStats() {
   }
 }
 
+const INFO_RULES = {
+  logo: (v) => /^https:\/\/[^\s"'<>]{4,290}$/.test(v),
+  website: (v) => /^https:\/\/[^\s"'<>]{4,196}$/.test(v),
+  whitepaper: (v) => /^https:\/\/[^\s"'<>]{4,296}$/.test(v),
+  twitter: (v) => /^(?:https:\/\/(?:www\.)?(?:x|twitter)\.com\/|@)?[A-Za-z0-9_]{1,15}\/?$/.test(v),
+  contactTg: (v) => /^(https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_+/-]{1,64}|@?[A-Za-z0-9_]{4,32})$/.test(v),
+  discord: (v) => /^https:\/\/(discord\.gg|discord\.com\/invite)\/[A-Za-z0-9-]{2,40}$/.test(v),
+  contactEmail: (v) => /^[^@\s<>"']{1,64}@[^@\s<>"']{1,180}\.[A-Za-z]{2,24}$/.test(v),
+};
+const tgUrlOf = (v) => (/^https:\/\//.test(v) ? v : `https://t.me/${String(v).replace(/^@/, '')}`);
+async function fetchPairInfo(pairId) {
+  try { const r = await fetch(api(`/pair-info?pairId=${encodeURIComponent(pairId)}`), { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; }
+}
+
+async function renderTokenAbout(pairId) {
+  const box = $('tkAbout'); if (!box) return;
+  const info = await fetchPairInfo(pairId);
+  if (!curPair || String(curPair.pairId) !== String(pairId)) return;
+  const ext = (k, u) => `<a class="pd-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(k)}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 5h5v5M19 5l-8 8M19 13v6H5V5h6"/></svg></a>`;
+  const links = [];
+  if (info?.website && INFO_RULES.website(info.website)) links.push(ext(t('tk.website'), info.website));
+  if (info?.whitepaper && INFO_RULES.whitepaper(info.whitepaper)) links.push(ext(t('info.whitepaper'), info.whitepaper));
+  if (info?.twitter && /^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}$/.test(info.twitter)) links.push(ext('X', info.twitter));
+  if (info?.contactTg && INFO_RULES.contactTg(info.contactTg)) links.push(ext(t('tk.telegram'), tgUrlOf(info.contactTg)));
+  if (info?.discord && INFO_RULES.discord(info.discord)) links.push(ext('Discord', info.discord));
+  $('tkAboutDesc').textContent = info?.description || (links.length ? '' : t('info.empty'));
+  $('tkAboutLinks').innerHTML = links.join('');
+  const edit = $('tkAboutEdit');
+  const mine = !!(account && info?.creator && account.toLowerCase() === String(info.creator).toLowerCase());
+  edit.hidden = !mine;
+  edit.setAttribute('href', `/info/${pairSlug(pairId)}`);
+}
+
+let _infoPair = null;
+
+async function renderInfoPage(pairId) {
+
+  const p = pairs.find((x) => String(x.pairId) === String(pairId)) || allPairs.find((x) => String(x.pairId) === String(pairId));
+  if (!p) { navTo('/markets'); return; }
+  _infoPair = p;
+  const slug = pairSlug(p.pairId);
+  $('infoPair').textContent = `${p.baseSymbol || '?'} / ${p.quoteSymbol || 'USDT'}`;
+  $('infoBack').setAttribute('href', `/token/${slug}`);
+  $('infoSkip').setAttribute('href', `/token/${slug}`);
+  $('infoNew').hidden = !/[?&]new=1\b/.test(location.search);
+  $('infoErr').textContent = '';
+  const info = (await fetchPairInfo(p.pairId)) || {};
+  if (_infoPair !== p) return;
+  const set = (id, v) => { $(id).value = v || ''; };
+  set('infoName', info.displayName); set('infoLogo', info.logo); set('infoDesc', info.description); set('infoWeb', info.website);
+  set('infoX', info.twitter); set('infoTg', info.contactTg); set('infoDc', info.discord); set('infoWp', info.whitepaper); set('infoEmail', '');
+  $('infoEmailNote').textContent = info.hasEmail ? t('info.emailKept') : '';
+  const syncLogo = () => { const v = $('infoLogo').value.trim(); $('infoLogoImg').src = INFO_RULES.logo(v) ? v : ''; };
+  $('infoLogo').oninput = syncLogo; syncLogo();
+  $('infoLogoUp').onclick = () => $('infoLogoFile').click();
+  $('infoLogoFile').onchange = (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) infoUploadLogo(f, syncLogo); };
+
+  $('infoAuto').hidden = true;
+  if (!info.displayName || !info.logo) infoAutoFill(p, info, syncLogo);
+  const cnt = () => { $('infoDescCount').textContent = `${$('infoDesc').value.length} / 2000`; };
+  $('infoDesc').oninput = cnt; cnt();
+
+  const lock = $('infoLock'), form = $('infoForm');
+  const creator = String(info.creator || '').toLowerCase();
+  let msg = '';
+  if (!creator) msg = t('info.platformListed');
+  else if (!account) msg = t('info.needWallet');
+  else if (account.toLowerCase() !== creator) msg = t('info.notCreator').replace('{a}', short(creator));
+  lock.hidden = !msg; lock.textContent = msg;
+  form.classList.toggle('ro', !!msg);
+  $('infoSave').disabled = !!msg;
+  $('infoSave').onclick = () => saveInfo(p, slug);
+}
+
+async function infoAutoFill(p, info, syncLogo) {
+  let meta = null;
+  try { const r = await fetch(api(`/token-meta?token=${p.base}`)); if (r.ok) meta = await r.json(); } catch {}
+  if (!meta || _infoPair !== p) return;
+  let filled = false;
+  if (!info.displayName && meta.name && !$('infoName').value) { $('infoName').value = String(meta.name).slice(0, 60); filled = true; }
+  if (!info.logo && !$('infoLogo').value) {
+    for (const url of meta.logoCandidates || []) {
+      const ok = await new Promise((res) => { const im = new Image(); im.onload = () => res(true); im.onerror = () => res(false); im.src = url; });
+      if (_infoPair !== p) return;
+      if (ok && !$('infoLogo').value) { $('infoLogo').value = url; syncLogo(); filled = true; break; }
+    }
+  }
+  if (filled) { $('infoAuto').hidden = false; $('infoAuto').textContent = t('info.autoFilled'); }
+}
+
+async function uploadLogoFile(file) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw Object.assign(new Error('type'), { userMsg: t('info.logoBadType') });
+  if (file.size > 5 * 1024 * 1024) throw Object.assign(new Error('size'), { userMsg: t('info.logoTooBig') });
+  const bmp = await createImageBitmap(file);
+  const side = Math.min(bmp.width, bmp.height);
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 256;
+  const cx = cv.getContext('2d');
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+  const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+  if (!blob) throw Object.assign(new Error('encode'), { userMsg: t('info.logoUploadFail') });
+  const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+  const r = await fetch(api('/listing-meta/logo'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: b64 }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.url) throw Object.assign(new Error('upload'), { userMsg: r.status === 429 ? t('info.tooFast') : t('info.logoUploadFail') });
+  return j.url;
+}
+
+async function infoUploadLogo(file, syncLogo) {
+  const err = $('infoErr'); err.textContent = '';
+  const btn = $('infoLogoUp'), prev = btn.textContent;
+  btn.disabled = true; btn.textContent = t('info.logoUploading');
+  try {
+    $('infoLogo').value = await uploadLogoFile(file); syncLogo();
+  } catch (e) { err.textContent = e?.userMsg || t('info.logoUploadFail'); }
+  finally { btn.disabled = false; btn.textContent = prev; }
+}
+async function saveInfo(p, slug) {
+  const err = $('infoErr'); err.textContent = '';
+  const val = (id) => $(id).value.trim();
+  const f = { displayName: val('infoName'), logo: val('infoLogo'), description: $('infoDesc').value.trim(), website: val('infoWeb'),
+    twitter: val('infoX'), contactTg: val('infoTg'), discord: val('infoDc'), whitepaper: val('infoWp'), contactEmail: val('infoEmail') };
+  for (const [k, ok] of Object.entries(INFO_RULES)) if (f[k] && !ok(f[k])) { err.textContent = t('info.bad.' + k); return; }
+  if (f.description.length > 2000) { err.textContent = t('info.bad.description'); return; }
+  const btn = $('infoSave'); const prev = btn.textContent;
+  btn.disabled = true; btn.textContent = t('info.signing');
+  try {
+    const r = await postListingInfo(p.pairId, f, () => { btn.textContent = t('info.saving'); });
+    if (!r.ok) { err.textContent = r.msg; return; }
+    toast(t('info.saved'), 'ok', 2000);
+    try { await loadPairs(); } catch {}
+    navTo(`/token/${slug}`);
+  } catch (e) {
+    err.textContent = /user rejected|user denied|4001/i.test(String(e?.message || '') + String(e?.code || '')) ? t('info.rejected') : t('info.saveFail');
+  } finally {
+    btn.disabled = false; btn.textContent = prev;
+  }
+}
+
+async function postListingInfo(pairId, f, onSigned) {
+  {
+    await ensureChainClock();
+    const deadline = Math.floor(chainNow()) + 600;
+    const typedData = {
+      types: {
+        EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+        ListingInfo: [
+          { name: 'pairId', type: 'uint256' }, { name: 'displayName', type: 'string' }, { name: 'logo', type: 'string' },
+          { name: 'description', type: 'string' }, { name: 'website', type: 'string' }, { name: 'twitter', type: 'string' },
+          { name: 'telegram', type: 'string' }, { name: 'discord', type: 'string' }, { name: 'whitepaper', type: 'string' },
+          { name: 'contactEmail', type: 'string' }, { name: 'deadline', type: 'uint256' },
+        ],
+      },
+      domain: { name: 'SorDexListingMeta', version: '1', chainId: CONFIG.chainId, verifyingContract: CONFIG.listing },
+      primaryType: 'ListingInfo',
+      message: { pairId: String(pairId), displayName: f.displayName, logo: f.logo, description: f.description, website: f.website, twitter: f.twitter,
+        telegram: f.contactTg, discord: f.discord, whitepaper: f.whitepaper, contactEmail: f.contactEmail, deadline: String(deadline) },
+    };
+    const signature = await prov().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
+    if (onSigned) onSigned();
+    const r = await fetch(api('/listing-meta/update'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairId: String(pairId), ...f, deadline, signature }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const code = j.code || '';
+      return { ok: false, msg: t(code === 'NOT_CREATOR' ? 'info.notCreatorShort' : code === 'SIG_EXPIRED' || code === 'SIG_USED' || code === 'SIG_TOO_LONG' ? 'info.sigAgain' : code === 'RATE_LIMITED' ? 'info.tooFast' : code === 'BAD_FIELD' ? 'info.badField' : 'info.saveFail') };
+    }
+    return { ok: true };
+  }
+}
+
+function showNotFound() {
+  view = 'notfound';
+  document.body.className = document.body.className.replace(/\bv-[a-z]+\b/g, '').trim() + ' v-notfound';
+  for (const [k, id] of Object.entries(ROUTES)) { const el = $(id); if (el) el.hidden = k !== 'notfound'; }
+  setTitle();
+}
+
 async function renderToken(pairId) {
   if (!pairId) { navTo('/markets'); return; }
+  if (!pairs.some((p) => String(p.pairId) === String(pairId))) { showNotFound(); return; }
   await selectPair(pairId);
   if (!curPair) return;
   const data = (_marketCache || await fetchMarketData()).find((r) => r.pairId === String(pairId)) || {};
@@ -3265,7 +4945,7 @@ async function renderToken(pairId) {
     [t('tk.base'), esc(curPair.baseSymbol || '?')],
     [t('tk.quote'), 'USDT'],
     [t('tk.contract'), `<span class="mono">${esc(short(curPair.base))}</span><button class="pd-copy" data-copy="${esc(curPair.base)}" title="${esc(t('wallet.copy'))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>`],
-    [t('tk.decimals'), dec != null ? `<span class="mono">${dec}</span>` : '-'],
+    [t('tk.decimals'), dec != null ? `<span class="mono">${esc(String(dec))}</span>` : '-'],
     [t('tk.takerFee'), taker],
     [t('tk.makerFee'), maker],
     [t('tk.projTax'), esc(tax)],
@@ -3275,12 +4955,9 @@ async function renderToken(pairId) {
   const copyBtn = $('tkInfo').querySelector('.pd-copy');
   if (copyBtn) copyBtn.onclick = async () => { if (await copyText(copyBtn.dataset.copy)) toast(t('wallet.copied'), 'ok', 1400); };
 
-  const links = [];
-  if (data.website) links.push([t('tk.website'), data.website]);
-  const tg = data.contactTg || data.telegram;
-  if (tg) links.push([t('tk.telegram'), tg.startsWith('http') ? tg : `https://t.me/${tg.replace(/^@/, '')}`]);
-  links.push([t('tk.explorer'), `https://bscscan.com/token/${curPair.base}`]);
-  if ($('tkLinks')) $('tkLinks').innerHTML = links.map(([k, u]) => `<a class="pd-link" href="${esc(u)}" target="_blank" rel="noopener">${esc(k)}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 5h5v5M19 5l-8 8M19 13v6H5V5h6"/></svg></a>`).join('');
+  const ext = (k, u) => `<a class="pd-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(k)}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 5h5v5M19 5l-8 8M19 13v6H5V5h6"/></svg></a>`;
+  if ($('tkLinks')) $('tkLinks').innerHTML = ext(t('tk.explorer'), `https://bscscan.com/token/${curPair.base}`);
+  renderTokenAbout(pairId);
 
   $('tkTradeBtn').onclick = () => navTo('/trade/' + pairId);
   if ($('tkBuy')) $('tkBuy').onclick = () => { pendingSide = 'buy'; navTo('/trade/' + pairId); };
@@ -3368,9 +5045,14 @@ const mmAccessTypes = {
     { name: 'label', type: 'string' }, { name: 'deadline', type: 'uint256' }, { name: 'nonce', type: 'uint256' },
   ],
 };
-const AGENT_TTL_DAYS = 30;
+let AGENT_TTL_DAYS = 0;
+const AGENT_FOREVER = 18446744073709551615n;
 
-const POOL_BAND_FACTOR = 3;
+function agentExpiryWanted() { return AGENT_TTL_DAYS > 0 ? BigInt(Math.floor(Date.now() / 1000) + AGENT_TTL_DAYS * 86400) : AGENT_FOREVER; }
+
+function agentAuthOk(exp) { return AGENT_TTL_DAYS > 0 ? Number(exp) > Math.floor(Date.now() / 1000) : BigInt(exp) >= 2n ** 63n; }
+
+let POOL_BAND_FACTOR = 100;
 
 function priceToFraction(price, baseDec, quoteDec) {
   const p = Number(price);
@@ -3388,9 +5070,21 @@ async function fetchBotAgent() {
   if (mmBotAgent !== null) return mmBotAgent;
   try {
     const j = await fetch(`${CONFIG.apiBase}/mm/agent`).then((r) => r.json());
-    mmBotAgent = j && j.enabled ? j.agent : '';
+    const got = j && j.enabled ? String(j.agent || '') : '';
+
+    const host = String(CONFIG.mmHost || ''), gotHost = String((j && j.host) || '');
+    const hostOk = !!host && gotHost.toLowerCase() === host.toLowerCase();
+    mmBotAgent = got && hostOk && /^0x[0-9a-fA-F]{40}$/.test(got) ? got : '';
+    if (got && !mmBotAgent) console.error('[mm] host mismatch', gotHost, host);
   } catch { mmBotAgent = ''; }
   return mmBotAgent;
+}
+
+async function hostAuthExpiry() {
+  try {
+    const [h, exp] = await pub.readContract({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'makerHost', args: [account] });
+    return String(h).toLowerCase() === String(CONFIG.mmHost || '').toLowerCase() ? BigInt(exp) : 0n;
+  } catch { return 0n; }
 }
 
 function syncTradeFav() {
@@ -3430,21 +5124,22 @@ function openTradePicker() {
 function closeTradePicker() { const pk = $('tradePairPicker'); if (pk) pk.hidden = true; }
 
 let mmMode = 'hosted';
-async function signMMAction(primaryType, pairId, params, deadline, nonce) {
-  const domain = { name: 'SorDexHostedMM', version: '1', chainId: CONFIG.chainId, verifyingContract: CONFIG.settler };
+
+async function signMMAction(primaryType, pairId, params, deadline, nonce, maker = account) {
+  const domain = { name: 'SorDexHostedMM', version: primaryType === 'MMSubscribe' ? '2' : '1', chainId: CONFIG.chainId, verifyingContract: CONFIG.settler };
   let typeFields, message;
   if (primaryType === 'MMSubscribe') {
     typeFields = [
       { name: 'maker', type: 'address' }, { name: 'pairId', type: 'uint256' },
-      { name: 'priceSource', type: 'string' }, { name: 'fixedPriceE8', type: 'uint256' },
+      { name: 'priceSource', type: 'string' }, { name: 'fixedPrice', type: 'string' },
       { name: 'binanceSymbol', type: 'string' }, { name: 'levels', type: 'uint256' },
       { name: 'halfSpreadBps', type: 'uint256' }, { name: 'rangeWidthBps', type: 'uint256' },
       { name: 'deadline', type: 'uint256' }, { name: 'nonce', type: 'uint256' },
     ];
     message = {
-      maker: account, pairId: String(pairId),
+      maker, pairId: String(pairId),
       priceSource: String(params.priceSource || ''),
-      fixedPriceE8: String(Math.round(Math.max(0, Number(params.fixedPrice || 0)) * 1e8)),
+      fixedPrice: String(Number(params.fixedPrice || 0)),
       binanceSymbol: String(params.binanceSymbol || ''),
       levels: String(Math.floor(Number(params.levels || 0))),
       halfSpreadBps: String(Math.floor(Number(params.halfSpreadBps || 0))),
@@ -3456,7 +5151,7 @@ async function signMMAction(primaryType, pairId, params, deadline, nonce) {
       { name: 'maker', type: 'address' }, { name: 'pairId', type: 'uint256' },
       { name: 'deadline', type: 'uint256' }, { name: 'nonce', type: 'uint256' },
     ];
-    message = { maker: account, pairId: String(pairId || '0'), deadline: String(deadline), nonce: String(nonce) };
+    message = { maker, pairId: String(pairId || '0'), deadline: String(deadline), nonce: String(nonce) };
   }
   const typedData = {
     types: {
@@ -3468,7 +5163,7 @@ async function signMMAction(primaryType, pairId, params, deadline, nonce) {
     },
     domain, primaryType, message,
   };
-  return await window.ethereum.request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
+  return await prov().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
 }
 
 const wiz = { step: 1, token: '', name: '', symbol: '', decimals: 18, logo: '', openDelaySec: 600, pairId: null };
@@ -3502,23 +5197,16 @@ const clamp3 = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
 function strat3(V, minNotional) {
   const safeV = V > 0 ? V : 0;
-  const safeMin = minNotional > 0 ? minNotional : 1;
+
+  const safeMin = Math.max(minNotional > 0 ? minNotional : 1, POOL_MIN_QUOTE);
   const Vs = safeV / 2;
   const lg = safeV > 0 ? Math.log10(safeV / 1000) : -Infinity;
-  const nBase = clamp3(Math.round(5 + 5 * lg), 3, 20);
+  const nBase = clamp3(Math.round(5 + 5 * lg), safeV >= 100 ? 5 : 3, 20);
   const nDepth = Math.floor(Vs / safeMin);
   const levels = clamp3(Math.min(nBase, nDepth), 0, 20);
   const tooThin = levels < 3;
   const rangeWidthBps = clamp3(300 * (1 + 0.5 * lg), 300, 800);
   return { levels, rangeWidthBps, baseHalfSpreadBps: 30, tooThin };
-}
-
-const pool = { token: '', name: '', symbol: '', decimals: 18, logo: '', mode: 'create', mid: 0, minNotional: 0.001 };
-
-function setPoolTab(name) {
-  for (const b of document.querySelectorAll('.pool-tab')) b.classList.toggle('on', b.dataset.pooltab === name);
-  for (const p of document.querySelectorAll('.pool-pane')) p.classList.toggle('hide', p.dataset.poolPane !== name);
-  if (name === 'mine') renderMyPools();
 }
 
 async function signMmKeyAction(maker, action, ips, deadline, nonce) {
@@ -3537,26 +5225,39 @@ async function signMmKeyAction(maker, action, ips, deadline, nonce) {
     primaryType: 'MMAccess',
     message: { maker, action, ips, deadline: String(deadline), nonce: String(nonce) },
   };
-  return await window.ethereum.request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
+  return await prov().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
 }
 
-function mmxReadIps() {
-  return ($('mmxIps').value || '').split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+function mmxReadIps(id = 'mmxIps') {
+  const out = [];
+  for (const x of ($(id)?.value || '').split(/[\n,]+/).map((v) => v.trim()).filter(Boolean)) if (!out.includes(x)) out.push(x);
+  return out;
 }
 
 async function initMM() {
+  mkSetTab(new URLSearchParams(location.search).get('tab') === 'keys' ? 'keys' : 'create');
+  await initMMWizard();
+  await mmxInitKey();
+}
+
+function mmxMakerAddr() { return ($('mmcMaker')?.value || '').trim(); }
+function mmxShowMaker() { const el = $('mmxMakerShow'); if (el) el.textContent = isAddr(mmxMakerAddr()) ? mmxMakerAddr() : '-'; }
+
+async function mmxInitKey() {
   const connectHint = $('mmxConnectHint'), form = $('mmxForm');
   if (!connectHint || !form) return;
   if (!account) { connectHint.classList.remove('hide'); form.classList.add('hide'); return; }
   connectHint.classList.add('hide'); form.classList.remove('hide');
-  if (!$('mmxMaker').value) $('mmxMaker').value = account;
+  if ($('mmcMaker') && $('mmcMaker').value !== account) { $('mmcMaker').value = account; mmcRender(); }
+  mmxShowMaker();
   await mmxDetectVault();
   await mmxLoadStatus();
+  await mmxCheckEligible();
 }
 
 async function mmxDetectVault() {
   const tip = $('mmxMakerTip'); if (!tip) return;
-  const maker = ($('mmxMaker').value || '').trim();
+  const maker = mmxMakerAddr();
   if (!/^0x[0-9a-fA-F]{40}$/.test(maker)) { tip.textContent = ''; return; }
   try {
     const code = await pub.getBytecode({ address: maker });
@@ -3565,47 +5266,38 @@ async function mmxDetectVault() {
   } catch { tip.textContent = ''; }
 }
 
+let mmxHasKey = false;
 async function mmxLoadStatus() {
-  const maker = ($('mmxMaker').value || '').trim();
-  const manage = $('mmxManage');
-  if (!/^0x[0-9a-fA-F]{40}$/.test(maker) || !manage) { if (manage) manage.classList.add('hide'); return; }
-  try {
-    const j = await fetch(api(`/mm/key-status?maker=${maker}`)).then((r) => r.json());
-    if (j && j.hasKey && j.status === 'active') {
-      manage.classList.remove('hide');
-      $('mmxCurStatus').textContent = t('mmx.stActive');
-
-      if (Array.isArray(j.allowedIps)) {
-        $('mmxCurIps').textContent = j.allowedIps.join(', ') || '-';
-        if (!$('mmxIps').value) $('mmxIps').value = j.allowedIps.join('\n');
-      } else {
-        $('mmxCurIps').textContent = t('mmx.ipsHidden');
-      }
-    } else {
-      manage.classList.add('hide');
-    }
-  } catch { manage.classList.add('hide'); }
+  mmxHasKey = false;
+  const maker = mmxMakerAddr();
+  if (isAddr(maker)) {
+    try { const j = await fetch(api(`/mm/key-status?maker=${maker}`)).then((r) => r.json()); mmxHasKey = !!(j && j.hasKey && j.status === 'active'); } catch {}
+  }
+  const n = $('mkHasKeyNote'); if (n) n.hidden = !mmxHasKey;
+  const btn = $('mmxIssueBtn'); if (btn) btn.textContent = t(mmxHasKey ? 'mk.createReplaceBtn' : 'mk.createBtn');
+  return mmxHasKey;
 }
 
-async function mmxFillMyIp() {
+async function mmxFillMyIp(target = 'mmxIps') {
   try {
 
     const ip = (await (await fetch(api('/myip'))).json()).ip;
-    if (ip && !mmxReadIps().includes(ip)) {
-      const cur = $('mmxIps').value.trim();
-      $('mmxIps').value = cur ? cur + '\n' + ip : ip;
+    if (ip && !mmxReadIps(target).includes(ip)) {
+      const cur = $(target).value.trim();
+      $(target).value = cur ? cur + '\n' + ip : ip;
     }
   } catch { const s = $('mmxStatus'); if (s) { s.style.color = 'var(--sell)'; s.textContent = t('mmx.myipFail'); } }
 }
 
 async function mmxIssue() {
-  const err = $('mmxErr'), status = $('mmxStatus'), result = $('mmxKeyResult');
-  err.textContent = ''; status.textContent = ''; result.classList.add('hide');
-  if (!account || !window.ethereum) { err.textContent = t('mmx.needWallet'); return; }
-  const maker = ($('mmxMaker').value || '').trim();
+  const err = $('mmxErr'), status = $('mmxStatus');
+  err.textContent = ''; status.textContent = '';
+  if (!account || !prov()) { err.textContent = t('mmx.needWallet'); return; }
+  const maker = mmxMakerAddr();
   if (!/^0x[0-9a-fA-F]{40}$/.test(maker)) { err.textContent = t('mmx.badMaker'); return; }
   const ips = mmxReadIps();
   if (ips.length === 0) { err.textContent = t('mmx.needIp'); return; }
+  if (mmxHasKey && !(await mkConfirm(t('mk.regenTitle'), t('mk.regenText'), t('mk.regenOk'), true))) return;
   try {
     status.style.color = 'var(--muted)'; status.textContent = t('mmx.signing');
     await ensureChainClock();
@@ -3620,185 +5312,835 @@ async function mmxIssue() {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { status.textContent = ''; err.textContent = mmxErrMsg(r.status, j); return; }
     status.style.color = 'var(--buy)'; status.textContent = t('mmx.issued');
-    $('mmxKeyValue').textContent = j.apiKey || '';
-    result.classList.remove('hide');
+    mk.info = null;
+    mkShowNewKey(j.apiKey || '');
     await mmxLoadStatus();
   } catch (e) { status.textContent = ''; err.textContent = txErrMsg(e, t('mmx.issueFail')); }
 }
 
-async function mmxUpdateIps() {
-  const err = $('mmxErr'), status = $('mmxStatus');
-  err.textContent = ''; status.textContent = '';
-  if (!account || !window.ethereum) { err.textContent = t('mmx.needWallet'); return; }
-  const maker = ($('mmxMaker').value || '').trim();
-  const ips = mmxReadIps();
-  if (ips.length === 0) { err.textContent = t('mmx.needIp'); return; }
+const mk = { info: null, maker: '' };
+function mkSetTab(name) {
+  for (const b of document.querySelectorAll('.mk-tab[data-mktab]')) b.classList.toggle('on', b.dataset.mktab === name);
+  for (const p of document.querySelectorAll('.mk-pane[data-mk-pane]')) p.classList.toggle('hide', p.dataset.mkPane !== name);
+  try { const u = new URL(location.href); if (name === 'keys') u.searchParams.set('tab', 'keys'); else u.searchParams.delete('tab'); history.replaceState(history.state, '', u); } catch {}
+  if (name === 'keys') mkLoad();
+}
+function mkMsg(text, ok) { const st = $('mkStatus'), er = $('mkErr'); if (st) st.textContent = ''; if (er) er.textContent = ''; if (!text) return; if (ok === false) { er.style.color = 'var(--sell)'; er.textContent = text; } else { st.style.color = ok ? 'var(--buy)' : 'var(--muted)'; st.textContent = text; } }
+
+async function mkSign(action, payload) {
+  await ensureChainClock();
+  const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
+  const signature = await signMmKeyAction(account, action, payload, deadline, nonce);
+  return { maker: account, signature, deadline, nonce };
+}
+async function mkPost(path, body) {
+  const r = await fetch(api(path), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error('mk-fail'), { userMsg: mmxErrMsg(r.status, j) });
+  return j;
+}
+
+async function mkLoad() {
+  const show = (id) => { for (const x of ['mkConnect', 'mkEmpty', 'mkList']) $(x)?.classList.toggle('hide', x !== id); };
+  mkMsg('');
+  if (!account) { show('mkConnect'); return; }
+  if (!eqAddr(mk.maker, account)) { mk.info = null; mk.maker = account; $('mkEdit')?.classList.add('hide'); }
+  const has = await mmxLoadStatus();
+  if (!has) { mk.info = null; show('mkEmpty'); return; }
+  show('mkList');
+  mkRender();
+}
+function mkRender() {
+  const box = $('mkCard'); if (!box) return;
+  const i = mk.info;
+  const row = (k, v, mono) => `<div class="mk-kv"><span>${esc(t(k))}</span><span${mono ? ' class="mono"' : ''}>${v}</span></div>`;
+  const hidden = `<span class="mk-dim">${esc(t('mk.needView'))}</span>`;
+  const when = (ms) => (ms ? esc(fmtLocalTs(Math.floor(Number(ms) / 1000))) : '-');
+  const ips = i ? (i.allowedIps || []).map((x) => `<code class="mk-ip">${esc(x)}</code>`).join('') : hidden;
+  const seen = i ? (i.lastSeenAt ? `${when(i.lastSeenAt)}${i.lastSeenIp ? ' · ' + esc(i.lastSeenIp) : ''}` : esc(t('mk.never'))) : hidden;
+  box.innerHTML = `<div class="mk-card">
+    <div class="mk-card-h">
+      <b class="mk-name">${i ? esc(i.label || t('mk.noName')) : esc(t('mk.keyOf'))}</b><span class="mk-badge">${esc(t('mmx.stActive'))}</span><span class="mk-sp"></span>
+      <div class="mk-acts">${i ? '' : `<button class="mmx-mini" data-mk="view">${esc(t('mk.viewBtn'))}</button>`}<button class="mmx-mini" data-mk="edit">${esc(t('mk.editBtn'))}</button><button class="mmx-mini" data-mk="regen">${esc(t('mk.regenBtn'))}</button><button class="mmx-mini mk-danger" data-mk="delete">${esc(t('mk.deleteBtn'))}</button></div>
+    </div>
+    ${i ? '' : `<p class="mmx-tip">${esc(t('mk.lockedTip'))}</p>`}
+    <div class="mk-grid">
+      ${row('mk.kKey', `<span class="mono">sdx_mk_••••••••••••</span> <span class="mk-dim">${esc(t('mk.keyOnce'))}</span>`)}
+      ${row('mk.kMaker', esc(account), true)}
+      ${row('mk.kPerm', esc(t('mk.permVal')))}
+      ${row('mk.kIps', ips)}
+      ${row('mk.kEmail', i ? esc(i.contactEmail || '-') : hidden)}
+      ${row('mk.kCreated', i ? when(i.createdAt) : hidden)}
+      ${row('mk.kSeen', seen)}
+    </div></div>`;
+  for (const b of box.querySelectorAll('[data-mk]')) b.onclick = () => ({ view: mkView, edit: mkEditOpen, regen: mkRegen, delete: mkDelete })[b.dataset.mk]();
+}
+
+async function mkView() {
+  if (!account || !prov()) { mkMsg(t('mmx.needWallet'), false); return false; }
   try {
-    status.style.color = 'var(--muted)'; status.textContent = t('mmx.signing');
-    await ensureChainClock();
-    const deadline = Math.floor(chainNow()) + 600;
-    const nonce = String(Date.now());
-    const sig = await signMmKeyAction(maker, 'update-ip', ips.join(';'), deadline, nonce);
-    status.textContent = t('mmx.submitting');
-    const r = await fetch(api('/mm/update-ips'), {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ maker, ips, signature: sig, deadline, nonce }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { status.textContent = ''; err.textContent = mmxErrMsg(r.status, j); return; }
-    status.style.color = 'var(--buy)'; status.textContent = t('mmx.ipUpdated');
-    await mmxLoadStatus();
-  } catch (e) { status.textContent = ''; err.textContent = txErrMsg(e, t('mmx.issueFail')); }
+    mkMsg(t('mmx.signing'));
+    const j = await mkPost('/mm/key-info', await mkSign('view', ''));
+    if (!j.hasKey) { mk.info = null; await mkLoad(); return false; }
+    mk.info = j; mk.maker = account; mkMsg(''); mkRender();
+    return true;
+  } catch (e) { mkMsg(txErrMsg(e, t('mk.viewFail')), false); return false; }
 }
-
-async function initPool(tab = 'add') {
-  setPoolTab(tab);
-  if (pool.token) { try { await poolRefreshVault(); } catch {} poolRecalc('base'); poolRenderPreview(); }
+async function mkEditOpen() {
+  if (!mk.info && !(await mkView())) return;
+  $('mkName').value = mk.info.label || ''; $('mkEmail').value = mk.info.contactEmail || ''; $('mkIps').value = (mk.info.allowedIps || []).join('\n');
+  $('mkEdit').classList.remove('hide'); $('mkName').focus();
 }
-
-async function poolDetect() {
-  const err = $('poolErr1');
-  err.style.color = 'var(--sell)'; err.textContent = '';
-  const raw = ($('poolToken').value || '').trim();
-  if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) { err.textContent = t('pool.badAddr'); return; }
-  err.style.color = 'var(--muted)'; err.textContent = t('pool.detecting');
+async function mkSave() {
+  const label = ($('mkName').value || '').trim(), email = ($('mkEmail').value || '').trim(), ips = mmxReadIps('mkIps');
+  if (!ips.length) { mkMsg(t('mmx.needIp'), false); return; }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { mkMsg(t('mk.badEmail'), false); return; }
+  const btn = $('mkSaveBtn'); btn.disabled = true;
   try {
-    const r = await (await fetch(api(`/token-meta?token=${raw}`))).json();
-    if (r.error) { err.style.color = 'var(--sell)'; err.textContent = t('pool.detectFail'); return; }
-    pool.token = raw;
-    pool.symbol = r.symbol || raw.slice(0, 6);
-    pool.decimals = r.decimals ?? 18;
-    pool.name = r.name || pool.symbol;
-    $('poolName').value = pool.name;
-    $('poolSymbol').textContent = pool.symbol;
-    $('poolDecimals').value = String(pool.decimals);
-    { const bc = $('poolBaseCur'); if (bc) bc.textContent = pool.symbol; }
-    poolSetLogo(r.logoCandidates || [], raw);
-    $('poolMetaBox').classList.remove('hide');
-    err.textContent = '';
-
-    pool.mode = 'create'; pool.mid = 0; pool.minNotional = 0.001; pool.priceFixed = false; pool.ref = null;
-    const hint = $('poolModeHint');
-    try {
-      const list = await (await fetch(api('/pairs'))).json();
-      const ex = Array.isArray(list) ? list.find((p) => (p.base || '').toLowerCase() === raw.toLowerCase()) : null;
-      if (ex) {
-        pool.mode = 'add';
-        const qd = Number(ex.quoteDecimals ?? 18);
-        if (ex.minNotional) pool.minNotional = Number(ex.minNotional) / 10 ** qd;
-
-        pool.ref = await pairRefPrices(ex.pairId);
-        pool.mid = pool.ref.book || pool.ref.trade || 0;
-        pool.priceFixed = pool.mid > 0;
-        if (hint) hint.textContent = (ex.listingComplete === false) ? t('pool.tagResume') : (pool.priceFixed ? t('pool.tagAdd') : t('pool.tagNew'));
-      } else if (hint) { hint.textContent = t('pool.tagNew'); }
-    } catch {}
-    $('poolAmountBox').classList.remove('hide');
-    await poolRefreshVault();
-    poolRecalc('base'); poolRenderPreview();
-  } catch (e) {
-    err.style.color = 'var(--sell)'; err.textContent = t('pool.detectFail');
-  }
+    mkMsg(t('mmx.signing'));
+    const sig = await mkSign('update-key', ips.join(';') + '|' + label + '|' + email);
+    mkMsg(t('mmx.submitting'));
+    const j = await mkPost('/mm/key-update', { ...sig, label, contactEmail: email, ips });
+    mk.info = j; $('mkEdit').classList.add('hide'); mkRender(); mkMsg(t('mk.saved'), true);
+  } catch (e) { mkMsg(txErrMsg(e, t('mk.saveFail')), false); }
+  finally { btn.disabled = false; }
+}
+async function mkRegen() {
+  if (!mk.info && !(await mkView())) return;
+  if (!(await mkConfirm(t('mk.regenTitle'), t('mk.regenText'), t('mk.regenOk'), true))) return;
+  try {
+    const ips = mk.info.allowedIps || [];
+    mkMsg(t('mmx.signing'));
+    const sig = await mkSign('issue', ips.join(';'));
+    mkMsg(t('mmx.submitting'));
+    const j = await mkPost('/mm/issue', { ...sig, ips, label: mk.info.label || '', contactEmail: mk.info.contactEmail || '' });
+    mk.info = { ...mk.info, createdAt: Date.now(), lastSeenAt: null, lastSeenIp: null };
+    mkRender(); mkMsg(t('mk.regenDone'), true);
+    mkShowNewKey(j.apiKey || '');
+  } catch (e) { mkMsg(txErrMsg(e, t('mmx.issueFail')), false); }
+}
+async function mkDelete() {
+  if (!(await mkConfirm(t('mk.delTitle'), t('mk.delText'), t('mk.delOk'), true))) return;
+  try {
+    mkMsg(t('mmx.signing'));
+    await mkPost('/mm/key-delete', await mkSign('delete', ''));
+    mk.info = null; $('mkEdit')?.classList.add('hide');
+    await mkLoad(); mkMsg(t('mk.deleted'), true);
+  } catch (e) { mkMsg(txErrMsg(e, t('mk.delFail')), false); }
 }
 
-function poolSetLogo(candidates, token) {
-  const img = $('poolLogoImg');
-  const list = candidates.slice();
-  const tryNext = () => {
-    const url = list.shift();
-    if (!url) { img.onerror = null; img.onload = null; img.removeAttribute('src'); img.classList.add('hide'); pool.logo = ''; $('poolLogo').value = ''; return; }
-    img.onerror = tryNext;
-    img.onload = () => { img.onerror = null; pool.logo = url; $('poolLogo').value = url; img.classList.remove('hide'); };
-    img.src = url;
+function mkConfirm(title, text, okLabel, danger) {
+  return new Promise((resolve) => {
+    openModal(title, `<div class="reband-box"><p class="pool-hint" style="margin-top:0">${esc(text)}</p>
+      <div class="field two" style="margin-top:14px"><button class="submit slim${danger ? ' mk-danger-btn' : ''}" id="mkcOk">${esc(okLabel)}</button><button class="submit slim ghost" id="mkcCancel">${esc(t('mk.cancelBtn'))}</button></div></div>`);
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; closeModal(); resolve(v); };
+    $('mkcOk').onclick = () => finish(true); $('mkcCancel').onclick = () => finish(false);
+    const x = $('modalClose'); if (x) { const prev = x.onclick; x.onclick = (e) => { finish(false); if (prev) prev(e); }; }
+  });
+}
+
+function mkShowNewKey(key) {
+  openModal(t('mk.newKeyTitle'), `<div class="reband-box"><p class="pool-hint pool-hint-warn" style="margin-top:0">${esc(t('mmx.keyWarn'))}</p>
+    <div class="mmx-keyrow"><code id="mkNewKey">${esc(key)}</code><button class="mmx-mini" id="mkNewCopy">${esc(t('mmx.copy'))}</button></div>
+    <button class="submit slim" id="mkNewOk" style="margin-top:14px;width:100%">${esc(t('mk.savedKey'))}</button></div>`);
+  $('mkNewCopy').onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(key); $('mkNewCopy').textContent = t('mmc.copied'); setTimeout(() => { const b = $('mkNewCopy'); if (b) b.textContent = t('mmx.copy'); }, 1200); };
+  $('mkNewOk').onclick = () => closeModal();
+}
+
+const PC_TABS = ['list', 'fund', 'host'];
+let pcTab = 'list';
+let _pcStrategies = null;
+
+function setPoolTab(name) {
+  pcTab = PC_TABS.includes(name) ? name : 'list';
+  for (const b of document.querySelectorAll('.pc-tab')) b.classList.toggle('on', b.dataset.pctab === pcTab);
+  for (const p of document.querySelectorAll('.pc-pane')) p.classList.toggle('hide', p.dataset.pcPane !== pcTab);
+  try {
+    const want = pcTab === 'list' ? '/pool' : `/pool/${pcTab}`;
+    const base = location.pathname.replace(/\/pool(\/.*)?$/, '');
+    if (location.pathname !== base + want) history.replaceState(history.state, '', base + want + location.search);
+  } catch {}
+  if (pcTab === 'fund') pcRenderFund();
+  else if (pcTab === 'host') pcRenderHost();
+}
+async function initPool(tab = 'list') {
+  setPoolTab(tab === 'mine' ? 'fund' : tab);
+}
+
+const pcAmt = (raw, dec, dp = 4) => { try { return raw == null ? '-' : fmt(Number(formatUnits(BigInt(raw), Number(dec))), dp); } catch { return '-'; } };
+const pcNum = (raw, dec) => { try { return raw == null ? 0 : Number(formatUnits(BigInt(raw), Number(dec))); } catch { return 0; } };
+
+const pcSym = (p) => `${isWbnb(p.base) ? 'BNB' : (p.baseSymbol || '?')}/${p.quoteSymbol || 'USDT'}`;
+
+const pcApiErr = (j, fb) => (lang === 'en' ? (j && j.errorEn) : (j && j.error && /[一-龥]/.test(j.error) ? j.error : null)) || fb;
+const isRejected = (e) => /user rejected|user denied|rejected the request|4001|denied transaction/i.test(String(e?.message || '') + ' ' + String(e?.code || ''));
+const pcLang = (o) => (o ? o[lang === 'en' ? 'en' : 'zh'] : '');
+
+const pcAva = (sym) => `<span class="pc-ava">${esc(String(sym || '?').slice(0, 1).toUpperCase())}</span>`;
+
+const pcSessKey = () => `sordex.mmsess.${String(account || '').toLowerCase()}`;
+function pcSession() {
+  try { const v = JSON.parse(localStorage.getItem(pcSessKey()) || 'null'); return v && v.exp > Date.now() + 60_000 ? v.token : null; } catch { return null; }
+}
+async function pcSignSession() {
+  await ensureChainClock();
+  const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
+  const signature = await signMmKeyAction(account, 'session', '', deadline, nonce);
+  const r = await fetch(api('/mm/session'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ maker: account, signature, deadline, nonce }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token) throw Object.assign(new Error('session'), { userMsg: pcApiErr(j, t('pc.sessFail')) });
+  try { localStorage.setItem(pcSessKey(), JSON.stringify({ token: j.token, exp: j.exp })); } catch {}
+  return j.token;
+}
+
+async function pcOverview() {
+  const tk = pcSession(); if (!tk) return null;
+  const r = await fetch(api(`/mm/overview?maker=${account}`), { headers: { 'x-mm-session': tk } });
+  if (r.status === 401) { try { localStorage.removeItem(pcSessKey()); } catch {} return null; }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j) throw Object.assign(new Error('overview'), { userMsg: pcApiErr(j, t('pc.loadFail')) });
+  return j;
+}
+
+async function pcGate(gateId, bodyId, render, kind) {
+  const gate = $(gateId), body = $(bodyId);
+  const empty = (title, text, btn, act) => {
+    body.classList.add('hide');
+    gate.innerHTML = `<div class="pc-empty"><h3>${esc(title)}</h3><p>${esc(text)}</p><button class="pool-cta pc-empty-btn" data-pc="${act}">${esc(btn)}</button><p class="pool-err"></p></div>`;
+    return gate.querySelector(`[data-pc=${act}]`);
   };
-  tryNext();
-}
-
-let poolBal = { base: 0, quote: 0 };
-
-async function poolRefreshVault() {
-  const vb = $('poolVaultBase'), vq = $('poolVaultQuote');
-  if (!vb || !vq) return;
-  poolBal = { base: 0, quote: 0, loaded: false };
-  if (!account || !pool.token || !CONFIG.quoteToken) { vb.innerHTML = ''; vq.innerHTML = ''; return; }
-  try {
-    const qDec = await usdtDecimals();
-    const [b, q] = await Promise.all([
-      pub.readContract({ address: pool.token, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
-      pub.readContract({ address: CONFIG.quoteToken, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
-    ]);
-    poolBal.base = Number(b) / 10 ** pool.decimals;
-    poolBal.quote = Number(q) / 10 ** qDec;
-    poolBal.loaded = true;
-    vb.innerHTML = `${esc(t('pool.bal').replace('{n}', fmt(poolBal.base, 4)))} <a class="bal-max" data-poolmax="base">${esc(t('ui.max'))}</a>`;
-    vq.innerHTML = `${esc(t('pool.bal').replace('{n}', fmt(poolBal.quote, 2)))} <a class="bal-max" data-poolmax="quote">${esc(t('ui.max'))}</a>`;
-  } catch { vb.innerHTML = ''; vq.innerHTML = ''; }
-}
-
-function poolRecalc(from) {
-  const bEl = $('poolBaseAmt'), qEl = $('poolQuoteAmt');
-  if (!bEl || !qEl) return;
-  const bDec = Math.min(pool.decimals ?? 6, 8);
-  if (pool.priceFixed && pool.mid > 0) {
-
-    if (from === 'base') { const b = Number(bEl.value || 0); qEl.value = b > 0 ? (b * pool.mid).toFixed(2) : ''; }
-    else if (from === 'quote') { const q = Number(qEl.value || 0); bEl.value = q > 0 ? (q / pool.mid).toFixed(bDec) : ''; }
-  } else {
-
-    const b = Number(bEl.value || 0), q = Number(qEl.value || 0);
-    pool.mid = (b > 0 && q > 0) ? q / b : 0;
-  }
-  $('poolPriceShow').textContent = pool.mid > 0 ? fmt(pool.mid, 8) : '-';
-}
-
-function poolRenderPreview() {
-  const lv = $('poolPvLevels'), wd = $('poolPvWidth'), dp = $('poolPvDepth'), thin = $('poolThinHint'), btn = $('poolAddBtn');
-  const b = Number($('poolBaseAmt').value || 0), q = Number($('poolQuoteAmt').value || 0);
-  const mid = pool.mid;
-  if (!(mid > 0) || (!(b > 0) && !(q > 0))) {
-    if (lv) lv.textContent = '-'; if (wd) wd.textContent = '-'; if (dp) dp.textContent = '-';
-    if (thin) thin.hidden = true; if (btn) btn.disabled = false;
-    { const bh = $('poolBalHint'); if (bh) bh.hidden = true; }
+  if (!account) { empty(t(`pc.${kind}EmptyTitle`), t(`pc.${kind}EmptyText`), t('mmx.connectBtn'), 'connect').onclick = connectWallet; return; }
+  gate.innerHTML = `<div class="pc-empty"><p class="pc-dim">${esc(t('pc.loading'))}</p></div>`;
+  let ov = null;
+  try { ov = await pcOverview(); } catch (e) { gate.innerHTML = `<div class="pc-empty"><p class="pool-err">${esc(e?.userMsg || t('pc.loadFail'))}</p></div>`; return; }
+  if (!ov) {
+    const btn = empty(t(`pc.${kind}EmptyTitle`), t('pc.needSign'), t('pc.signBtn'), 'sign');
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { await pcSignSession(); await pcGate(gateId, bodyId, render, kind); }
+      catch (e) { gate.querySelector('.pool-err').textContent = isRejected(e) ? t('pc.signRejected') : (e?.userMsg || t('pc.sessFail')); btn.disabled = false; }
+    };
     return;
   }
-
-  const qVal = q > 0 ? q : b * mid;
-  const bVal = b > 0 ? b * mid : q;
-  const Vtot = qVal + bVal;
-  const s = strat3(Vtot, pool.minNotional);
-  if (lv) lv.textContent = t('pool.levelsVal').replace('{n}', String(s.levels));
-  if (wd) wd.textContent = t('pool.widthVal').replace('{p}', (s.rangeWidthBps / 100).toFixed(1));
-  if (dp) dp.textContent = '$' + fmt(Vtot, 2);
-  if (thin) thin.hidden = !s.tooThin;
-  const short = poolShortSide(b > 0 ? b : q / mid, q > 0 ? q : b * mid);
-  const bh = $('poolBalHint');
-  if (bh) { bh.hidden = !short; bh.textContent = short ? poolShortMsg(short) : ''; }
-  if (btn) btn.disabled = s.tooThin || !!short;
-  poolShowCreateFee();
+  gate.innerHTML = '';
+  body.classList.remove('hide');
+  await render(ov);
 }
+function pcRefresh() { if (view !== 'pool') return; if (pcTab === 'fund') pcRenderFund(); else if (pcTab === 'host') pcRenderHost(); }
+
+const ls = { token: '', decimals: 18, symbol: '', name: '', exists: null, ref: 0 };
+
+function lsPickLogo(cands) {
+  const list = (cands || []).filter(Boolean);
+  const set = (url) => { for (const id of ['lsLogoImg', 'lsLogoPrev']) { const el = $(id); if (!el) continue; if (url) el.src = url; else el.removeAttribute('src'); el.classList.toggle('ls-logo-none', !url); } $('lsLogo').value = url || ''; };
+  const tryAt = (i) => {
+    if (i >= list.length) { set(''); $('lsLogoNote').textContent = t('pc.logoNone'); return; }
+    const probe = new Image();
+    probe.onload = () => { set(list[i]); $('lsLogoNote').textContent = t('pc.logoNote'); };
+    probe.onerror = () => tryAt(i + 1);
+    probe.src = list[i];
+  };
+  tryAt(0);
+}
+function lsStep(key, state) {
+  const li = document.querySelector(`#lsSteps [data-s="${key}"]`); if (!li) return;
+  li.classList.remove('doing', 'done', 'fail'); if (state) li.classList.add(state);
+}
+async function lsDetect() {
+  const err = $('lsErr1'); err.textContent = '';
+  for (const id of ['lsToken', 'lsExisting', 'lsForm', 'lsDone']) $(id).classList.add('hide');
+  const raw = ($('poolToken').value || '').trim();
+  if (!raw) { err.textContent = t('pc.needToken'); return; }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) { err.textContent = t('pc.badToken'); return; }
+  if (raw.toLowerCase() === String(CONFIG.quoteToken).toLowerCase()) { err.textContent = t('pc.isQuote'); return; }
+  const btn = $('poolDetectBtn'); btn.disabled = true;
+  try {
+    let meta;
+    try { meta = await (await fetch(api(`/token-meta?token=${raw}`))).json(); } catch {}
+    if (!meta || !meta.symbol) { err.textContent = t('pc.notToken'); return; }
+    Object.assign(ls, { token: raw, decimals: Number(meta.decimals ?? 18), symbol: isWbnb(raw) ? 'BNB' : meta.symbol, name: meta.name || '', exists: null, ref: 0 });
+    $('lsSym').textContent = ls.symbol;
+    $('lsNameShow').textContent = ls.name && ls.name !== ls.symbol ? ls.name : '';
+    $('lsAddr').textContent = raw.slice(0, 10) + '…' + raw.slice(-8); $('lsAddr').title = raw;
+    $('lsDec').textContent = String(ls.decimals);
+    $('lsRef').textContent = '-'; $('lsDepth').textContent = '-';
+    let all = [];
+    try { all = aliasPairs(await (await fetch(api('/pairs'))).json()); } catch {}
+    const ex = (Array.isArray(all) ? all : []).find((p) => String(p.base).toLowerCase() === raw.toLowerCase());
+    lsPickLogo(ex?.logo ? [ex.logo, ...(meta.logoCandidates || [])] : meta.logoCandidates);
+    try {
+      const j = await (await fetch(api(`/ref-price?token=${raw}`))).json();
+      if (j && j.price > 0) { ls.ref = Number(j.price); $('lsRef').textContent = `${poolPriceStr(ls.ref)} USDT`; $('lsDepth').textContent = j.depthUsdt ? `$${Math.round(Number(j.depthUsdt)).toLocaleString('en-US')}` : '-'; }
+      else { $('lsRef').textContent = t('pc.noRefShort'); }
+    } catch {}
+    const badge = $('lsBadge');
+    $('lsToken').classList.remove('hide');
+    if (ex) {
+      ls.exists = ex;
+      badge.className = 'pc-pill ok'; badge.textContent = t('pc.bListed');
+      const mine = account && String(ex.creator || '').toLowerCase() === account.toLowerCase();
+      const box = $('lsExisting');
+      box.innerHTML = `<div class="pc-callout"><p>${esc(t('pc.exists').replace('{p}', pcSym(ex)).replace('{id}', ex.pairId))}</p>
+        <div class="pc-actions"><button class="pool-cta slim" data-go="fund">${esc(t('pc.goFund'))}</button><button class="pc-btn2" data-go="host">${esc(t('pc.goHost'))}</button>
+        ${mine ? `<a class="pc-textbtn" data-route href="/info/${esc(ex.base)}">${esc(t('info.editLink'))}</a>` : ''}</div></div>`;
+      for (const b of box.querySelectorAll('[data-go]')) b.onclick = () => setPoolTab(b.dataset.go);
+      bindRoutes(box);
+      box.classList.remove('hide');
+      return;
+    }
+    badge.className = 'pc-pill'; badge.textContent = t('pc.bNotListed');
+
+    $('lsName').value = ls.name || ls.symbol;
+    for (const id of ['lsDesc', 'lsWeb', 'lsX', 'lsTg']) $(id).value = '';
+    $('lsMore').open = false;
+
+    if (ls.ref > 0) {
+      $('lsPrice').value = poolPriceStr(ls.ref);
+      $('lsPriceText').textContent = t('pc.priceAuto').replace('{p}', poolPriceStr(ls.ref));
+      $('lsPriceFixed').classList.remove('hide'); $('lsPriceEditBox').classList.add('hide');
+      $('lsPriceNote').textContent = t('pc.priceNote');
+    } else {
+      $('lsPrice').value = '';
+      $('lsPriceFixed').classList.add('hide'); $('lsPriceEditBox').classList.remove('hide');
+      $('lsPriceNote').textContent = t('pc.priceNeedNote');
+    }
+    $('lsSteps').classList.add('hide');
+    for (const k of ['create', 'index', 'meta']) lsStep(k, '');
+    $('lsErr').textContent = '';
+    await lsRenderFee();
+    $('lsForm').classList.remove('hide');
+  } finally { btn.disabled = false; }
+}
+async function lsRenderFee() {
+  const btn = $('lsSubmit'), note = $('lsFeeNote');
+  let fee = null;
+  try { fee = await pub.readContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createFee' }); } catch {}
+  const f = fee != null && fee > 0n ? formatUnits(fee, 18) : '';
+  btn.textContent = f ? t('pc.listBtnFee').replace('{f}', f) : t('pc.listBtn');
+  note.textContent = f ? t('pc.feeNote').replace('{f}', f) : t('pc.feeNoteFree');
+}
+async function lsSubmit() {
+  const err = $('lsErr');
+  err.textContent = '';
+  if (!account || !wallet) { err.textContent = t('pool.needWallet'); return; }
+  if (!ls.token || ls.exists) return;
+  const price = Number(String($('lsPrice').value).replace(/,/g, ''));
+  if (!(price > 0) || !Number.isFinite(price)) { $('lsPriceFixed').classList.add('hide'); $('lsPriceEditBox').classList.remove('hide'); $('lsPrice').focus(); err.textContent = t('pc.needPrice'); return; }
+  const f = { displayName: $('lsName').value.trim() || ls.symbol, logo: $('lsLogo').value.trim(), description: $('lsDesc').value.trim(), website: $('lsWeb').value.trim(),
+    twitter: $('lsX').value.trim(), contactTg: $('lsTg').value.trim(), discord: '', whitepaper: '', contactEmail: '' };
+  for (const [k, ok] of Object.entries(INFO_RULES)) if (f[k] && !ok(f[k])) { $('lsMore').open = true; err.textContent = t('info.bad.' + k); return; }
+  const btn = $('lsSubmit'); btn.disabled = true;
+  const steps = $('lsSteps');
+  try {
+    try { const d = await chainDecimals(ls.token); if (d !== ls.decimals) { err.textContent = t('err.decMismatch'); return; } } catch {}
+    const qDec = await usdtDecimals();
+    const { tickNum, tickDen } = rawTick(priceTickDecimals(String(price)), ls.decimals, qDec);
+    const minBaseQty = 10n ** BigInt(Math.max(ls.decimals - 3, 0));
+    const minNotional = 10n ** BigInt(Math.max(qDec - 3, 0));
+    let fee = 0n;
+    try { fee = await pub.readContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createFee' }); } catch {}
+    if (fee > 0n) {
+      let bnb = null; try { bnb = await pub.getBalance({ address: account }); } catch {}
+      if (bnb !== null && bnb < fee) { err.textContent = t('pool.createFeeShort').replace('{fee}', formatUnits(fee, 18)); return; }
+    }
+    const args = [ls.token, tickNum, tickDen, minBaseQty, minNotional, 0n];
+    try { await pub.simulateContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createPair', args, value: fee, account }); }
+    catch (e) {
+      const hay = (JSON.stringify(e?.cause ?? '') + ' ' + (e?.message || '')).toLowerCase();
+      if (e?.cause?.data?.errorName === 'PairExists' || hay.includes('0x3d77e891')) { await lsDetect(); return; }
+      err.textContent = listingErrMsg(e); return;
+    }
+    steps.classList.remove('hide');
+    lsStep('create', 'doing');
+    const hash = await sendContractTx({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createPair', args, value: fee, account });
+    const rc = await waitOk(hash);
+    let pairId = null;
+    for (const log of rc.logs) {
+      if (log.address.toLowerCase() !== CONFIG.listing.toLowerCase()) continue;
+      if (log.topics && log.topics.length >= 2) { pairId = String(BigInt(log.topics[1])); break; }
+    }
+    if (!pairId) { try { pairId = String(await pub.readContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'pairCount' })); } catch {} }
+    lsStep('create', 'done'); lsStep('index', 'doing');
+    await waitForPairIndexed(pairId);
+    lsStep('index', 'done'); lsStep('meta', 'doing');
+    let metaOk = true;
+    try { const r = await postListingInfo(pairId, f); metaOk = r.ok; if (!r.ok) err.textContent = r.msg; }
+    catch (e) { metaOk = false; err.textContent = isRejected(e) ? t('pc.metaRejected') : t('info.saveFail'); }
+    lsStep('meta', metaOk ? 'done' : 'fail');
+    try { await loadPairs(); } catch {}
+    $('lsToken').classList.add('hide');
+    const done = $('lsDone');
+    done.innerHTML = `<div class="pc-done-mark"></div>
+      <h3>${esc(t('pc.listed').replace('{s}', ls.symbol))}</h3>
+      <p class="pc-dim">${esc(t('pc.listedId').replace('{id}', pairId))}</p>
+      <p>${esc(t(metaOk ? 'pc.listedNext' : 'pc.listedNoMeta'))}</p>
+      <div class="pc-actions pc-actions-c"><button class="pool-cta" data-go="fund">${esc(t('pc.nextFund'))}</button>
+      <a class="pc-textbtn" data-route href="/info/${esc(ls.token)}">${esc(t('info.editLink'))}</a></div>`;
+    for (const b of done.querySelectorAll('[data-go]')) b.onclick = () => setPoolTab(b.dataset.go);
+    bindRoutes(done);
+    done.classList.remove('hide');
+  } catch (e) {
+    for (const k of ['create', 'index', 'meta']) { const li = document.querySelector(`#lsSteps [data-s="${k}"]`); if (li && li.classList.contains('doing')) lsStep(k, 'fail'); }
+    err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.listFail'));
+  } finally { btn.disabled = false; }
+}
+
+async function pcRenderFund() { await pcGate('fdGate', 'fdBody', pcFundBody, 'fund'); }
+async function pcFundBody(ov) {
+  $('fdErr').textContent = ''; $('fdProg').textContent = '';
+  _pcCustody = ov.custody;
+  $('fdMode').innerHTML = '';
+
+  const budgetsOf = (token) => {
+    const out = [];
+    for (const p of ov.pairs) {
+      const h = p.hosted; if (!h) continue;
+      if (String(p.base).toLowerCase() === token && h.budgetBase != null) out.push({ p, raw: h.budgetBase });
+      if (String(p.quote).toLowerCase() === token && h.budgetQuote != null) out.push({ p, raw: h.budgetQuote });
+    }
+    return out;
+  };
+  const pairName = (pid) => { const p = ov.pairs.find((x) => String(x.pairId) === String(pid)); return p ? pcSym(p) : `#${pid}`; };
+  const rows = ov.tokens.map((tk) => {
+    const d = tk.decimals;
+    const sym = isWbnb(tk.token) ? 'WBNB' : tk.symbol;
+    const isUsdt = String(tk.token).toLowerCase() === String(CONFIG.quoteToken).toLowerCase();
+    const bs = budgetsOf(String(tk.token).toLowerCase());
+    const sumB = bs.reduce((a, x) => a + BigInt(x.raw), 0n);
+    const inQ = pcNum(tk.inQuotes, d), avail = pcNum(tk.available, d);
+    const unlimited = tk.allowance != null && BigInt(tk.allowance) >= 2n ** 200n;
+    const usable = inQ + avail;
+    const pq = usable > 0 ? Math.min(100, inQ / usable * 100) : 0;
+    const noAllow = tk.allowance != null && BigInt(tk.allowance) === 0n;
+    const usedBy = isUsdt && tk.pairs.length > 1 ? t('pc.usedByN').replace('{n}', tk.pairs.length) : t('pc.usedBy').replace('{p}', tk.pairs.map((x) => pairName(x.pairId)).join('、') || '-');
+    const meta = [
+      `${t('pc.kInQuotes')} ${pcAmt(tk.inQuotes, d)}`,
+      `${t('pc.kAllow')} ${unlimited ? t('pc.unlimited') : pcAmt(tk.allowance, d)}`,
+      `${t('pc.kBal')} ${pcAmt(tk.balance, d)}`,
+      tk.usedSinceApproval != null ? `${t('pc.kUsed')} ${pcAmt(tk.usedSinceApproval, d)}` : '',
+    ].filter(Boolean).map(esc).join('<i>·</i>');
+    const chips = [];
+    if (sumB > 0n) chips.push(`<button type="button" class="pc-chip" data-fill="${esc(formatUnits(sumB, d))}">${esc(t('pc.fillBudget').replace('{n}', fmt(pcNum(sumB.toString(), d), 4)))}</button>`);
+    if (tk.balance != null && BigInt(tk.balance) > 0n) chips.push(`<button type="button" class="pc-chip" data-fill="${esc(formatUnits(BigInt(tk.balance), d))}">${esc(t('pc.fillWallet'))}</button>`);
+    const shared = isUsdt && tk.pairs.length > 1 ? `<p class="pc-help">${esc(t('pc.sharedUsdt').replace('{n}', tk.pairs.length))}${bs.length ? ' ' + esc(t('pc.budgetsList')) + ' ' + bs.map((x) => `${esc(pcSym(x.p))} ${pcAmt(x.raw, d)}`).join('，') : ''}</p>` : '';
+    return `<div class="fd-row${noAllow ? ' fd-zero' : ''}" data-token="${esc(tk.token)}" data-dec="${d}" data-sym="${esc(sym)}">
+      <div class="fd-top">
+        <div class="fd-tok">${pcAva(sym)}<div><b>${esc(sym)}</b><span class="pc-dim">${esc(usedBy)}</span></div></div>
+        <div class="fd-avail"><span>${esc(t(noAllow ? 'pc.notApproved' : 'pc.kAvail'))}</span><b>${noAllow ? '-' : pcAmt(tk.available, d)}</b></div>
+        <button class="${noAllow ? 'pool-cta slim' : 'pc-btn2'}" data-pc="edit">${esc(t(noAllow ? 'pc.setAllow' : 'pc.adjust'))}</button>
+      </div>
+      ${noAllow ? `<p class="pc-help">${esc(t('pc.zeroHint'))}</p>` : `<div class="fd-bar" title="${esc(t('pc.barTip'))}"><i class="q" style="width:${pq.toFixed(1)}%"></i><i class="a" style="width:${(100 - pq).toFixed(1)}%"></i></div>
+      <div class="fd-meta">${meta}</div>`}
+      ${isWbnb(tk.token) ? `<p class="pc-help">${esc(t('pc.wbnbNote'))}</p>` : ''}
+      <div class="fd-editor hide">
+        <label class="pc-label">${esc(t('pc.newAllow'))}</label>
+        <div class="pc-input-unit"><input inputmode="decimal" placeholder="0.0" value="${esc(sumB > 0n ? formatUnits(sumB, d) : '')}"><span>${esc(sym)}</span></div>
+        ${chips.length ? `<div class="pc-chips">${chips.join('')}</div>` : ''}
+        ${shared}
+        ${ov.custody !== 'allowance' ? `<p class="pc-help">${esc(t('pc.firstTime'))}</p>` : ''}
+        <div class="pc-actions"><button class="pool-cta slim" data-pc="approve">${esc(t('pc.approveBtn'))}</button><button class="pc-textbtn" data-pc="cancel">${esc(t('pc.cancel'))}</button>
+          ${noAllow ? '' : `<span class="pc-sp"></span><button class="pc-textbtn pc-danger" data-pc="revoke">${esc(t('pc.revokeBtn'))}</button>`}</div>
+      </div>
+    </div>`;
+  }).join('');
+  const tb = $('fdTable');
+  tb.innerHTML = rows || `<div class="pc-empty"><p>${esc(t('pc.noTokens'))}</p></div>`;
+  for (const row of tb.querySelectorAll('.fd-row')) {
+    const token = row.dataset.token, dec = Number(row.dataset.dec);
+    const ed = row.querySelector('.fd-editor'), inp = ed.querySelector('input');
+    row.querySelector('[data-pc=edit]').onclick = () => { ed.classList.toggle('hide'); if (!ed.classList.contains('hide')) inp.focus(); };
+    row.querySelector('[data-pc=cancel]').onclick = () => ed.classList.add('hide');
+    for (const c of ed.querySelectorAll('[data-fill]')) c.onclick = () => { inp.value = c.dataset.fill; inp.focus(); };
+    row.querySelector('[data-pc=approve]').onclick = () => pcApprove(token, dec, inp.value, row);
+    row.querySelector('[data-pc=revoke]')?.addEventListener('click', () => pcApprove(token, dec, '0', row));
+  }
+
+  const lg = $('fdLegacy');
+  await renderMyPools();
+  lg.hidden = !$('poolMineList').children.length;
+}
+async function pcApprove(token, dec, amountStr, row) {
+  const err = $('fdErr'), prog = $('fdProg');
+  err.textContent = ''; prog.textContent = '';
+  const v = String(amountStr || '').replace(/,/g, '').trim();
+  if (!/^[0-9]*\.?[0-9]*$/.test(v) || v === '' || v === '.') { err.textContent = t('pc.needAmount'); return; }
+  let amt;
+  try { amt = parseUnits(v, dec); } catch { err.textContent = t('pc.needAmount'); return; }
+  if (amt === 0n && !window.confirm(t('pc.revokeAsk'))) return;
+  for (const b of row.querySelectorAll('button')) b.disabled = true;
+  try {
+    prog.style.color = 'var(--muted)';
+    if (amt > 0n) await pcEnsureAllowanceMode((m) => { prog.textContent = m; });
+    if (amt > 0n && isWbnb(token)) { prog.textContent = t('pc.stWrap'); await ensureWrapped(token, amt); }
+    prog.textContent = t('pc.stWallet');
+    const h = await sendContractTx({ address: token, abi: erc20Abi, functionName: 'approve', args: [CONFIG.exchange, amt], account, gas: 80000n });
+    prog.textContent = t('pc.stConfirming');
+    await waitOk(h);
+
+    try { await fetch(api('/mm/approval-note'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ maker: account, token, txHash: h }) }); } catch {}
+    prog.textContent = '';
+    toast(t(amt === 0n ? 'pc.revoked' : 'pc.approved'), 'ok', 2500);
+    pcRenderFund();
+  } catch (e) {
+    prog.textContent = '';
+    err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail'));
+    for (const b of row.querySelectorAll('button')) b.disabled = false;
+  }
+}
+
+async function pcStrategies() {
+  if (_pcStrategies) return _pcStrategies;
+  try { _pcStrategies = (await (await fetch(api('/mm/strategies'))).json()).strategies || []; } catch { _pcStrategies = []; }
+  return _pcStrategies;
+}
+
+function canonicalParams(params) {
+  const o = {};
+  for (const k of Object.keys(params).sort()) o[k] = String(params[k]);
+  return JSON.stringify(o);
+}
+const HOST_STATE_KEYS = ['ok', 'no_funds', 'thin', 'rejected', 'price_jump', 'no_anchor', 'out_of_range', 'maker_paused', 'pair_paused', 'paused', 'drift_limited', 'rate_limited', 'no_band', 'no_cap'];
+function pcStatusText(h) {
+  if (!h) return t('pc.stNone');
+  if (!h.enabled) return t('pc.stPaused');
+  const st = h.status?.state;
+  if (!st) return t('pc.stStarting');
+  let s = HOST_STATE_KEYS.includes(st) ? t('pc.hs.' + st) : st;
+  if (st === 'ok') s = s.replace('{n}', String(h.live || 0));
+  if (lang !== 'en' && h.status?.note && st !== 'ok') s += `（${h.status.note}）`;
+  return s;
+}
+
+const MAJOR_TICKERS = { BNB: 'BNB', WBNB: 'BNB', BTCB: 'BTC', BTC: 'BTC', ETH: 'ETH', SOL: 'SOL', DOGE: 'DOGE', XRP: 'XRP', LINK: 'LINK', LTC: 'LTC', ADA: 'ADA', TRX: 'TRX',
+  CAKE: 'CAKE', DOT: 'DOT', AVAX: 'AVAX', UNI: 'UNI', TWT: 'TWT', SHIB: 'SHIB', PEPE: 'PEPE', FIL: 'FIL', BCH: 'BCH', ATOM: 'ATOM', XVS: 'XVS', TON: 'TON', SUI: 'SUI', FDUSD: 'FDUSD' };
+const majorTicker = (sym) => MAJOR_TICKERS[String(sym || '').toUpperCase()] || '';
+
+const baseTickerOf = (s) => { const u = String(s || '').toUpperCase(); return /USDT$/.test(u) && u.length > 4 ? u.slice(0, -4) : u; };
+
+const MAIN_PARAMS = { grid: ['lo', 'hi'] };
+
+let _pcAdded = new Set();
+let _pcCustody = null;
+
+async function pcEnsureAllowanceMode(say) {
+  if (_pcCustody === 'allowance') return;
+  if (say) say(t('pc.stMode'));
+  const h = await sendContractTx({ address: CONFIG.settler, abi: settlerCustodyAbi, functionName: 'setCustody', args: [1], account, gas: 150000n });
+  await waitOk(h);
+  _pcCustody = 'allowance';
+}
+async function pcRenderHost() { await pcGate('hsGate', 'hsBody', pcHostBody, 'host'); }
+async function pcHostBody(ov) {
+  $('hsErr').textContent = '';
+  const auth = $('hsAuth');
+  const ttl = ov.host.expiry && BigInt(ov.host.expiry) >= 2n ** 63n ? t('pc.forever') : (ov.host.expiry ? t('pc.until').replace('{t}', fmtLocalTs(Number(ov.host.expiry))) : '');
+  let warn = '';
+  _pcCustody = ov.custody;
+  if (ov.host.serviceDown) warn += `<div class="pc-callout pc-callout-warn"><p>${esc(t('pc.hostDown'))}</p></div>`;
+  if (ov.host.ok) {
+    auth.innerHTML = `<div class="hs-authbar">
+      <span class="pc-pill ok">${esc(t('pc.hostOkShort'))}</span><span class="pc-dim">${esc(ttl)}</span>
+      ${ov.paused ? `<span class="pc-pill warn">${esc(t('pc.allPaused'))}</span>` : ''}
+      <span class="pc-sp"></span>
+      <button class="pc-textbtn" data-pc="pauseAll">${esc(t(ov.paused ? 'pool.resumeBtn' : 'pc.pauseAll'))}</button>
+      <button class="pc-textbtn pc-danger" data-pc="unhost">${esc(t('pc.hostRevoke'))}</button>
+    </div>${warn}`;
+  } else {
+    auth.innerHTML = `<div class="pc-hero">
+      <h3>${esc(t('pc.hostNo'))}</h3>
+      <ul class="pc-bullets"><li>${esc(t('pc.hostB1'))}</li><li>${esc(t('pc.hostB2'))}</li><li>${esc(t('pc.hostB3'))}</li></ul>
+      <button class="pool-cta" data-pc="host">${esc(t('pc.hostBtn'))}</button>
+    </div>${warn}`;
+  }
+  auth.querySelector('[data-pc=host]')?.addEventListener('click', pcAuthHost);
+  auth.querySelector('[data-pc=unhost]')?.addEventListener('click', pcRevokeHost);
+  auth.querySelector('[data-pc=pauseAll]')?.addEventListener('click', () => pcPauseAll(!ov.paused));
+  for (const b of auth.querySelectorAll('[data-go]')) b.onclick = () => setPoolTab(b.dataset.go);
+
+  const strategies = await pcStrategies();
+  let all = [];
+  try { all = aliasPairs(await (await fetch(api('/pairs'))).json()); } catch {}
+  const byId = new Map(ov.pairs.map((p) => [String(p.pairId), p]));
+  for (const pid of _pcAdded) {
+    if (byId.has(pid)) continue;
+    const p = all.find((x) => String(x.pairId) === pid);
+    if (p) byId.set(pid, { pairId: pid, base: p.base, quote: p.quote, baseSymbol: p.baseSymbol, quoteSymbol: p.quoteSymbol, baseDecimals: p.baseDecimals, quoteDecimals: p.quoteDecimals, hosted: null });
+  }
+  const list = [...byId.values()].filter((p) => p.createdByMe || p.hosted || _pcAdded.has(String(p.pairId)))
+    .sort((a, b) => (b.hosted ? 1 : 0) - (a.hosted ? 1 : 0) || Number(a.pairId) - Number(b.pairId));
+  const box = $('hsPairs');
+  box.innerHTML = list.length ? '' : `<div class="pc-empty"><p>${esc(t('pc.noPairs'))}</p></div>`;
+  for (const p of list) box.appendChild(pcPairRow(p, strategies, ov));
+  const sel = $('hsAddSel');
+  const others = (Array.isArray(all) ? all : []).filter((x) => !list.some((y) => String(y.pairId) === String(x.pairId)) && !x.hidden);
+  sel.innerHTML = `<option value="">${esc(t('pc.addPick'))}</option>` + others.map((x) => `<option value="${esc(x.pairId)}">${esc(pcSym(x))} · #${esc(x.pairId)}</option>`).join('');
+  sel.parentElement.hidden = !others.length;
+  $('hsAddBtn').onclick = () => { if (sel.value) { _pcAdded.add(String(sel.value)); pcRenderHost(); } };
+}
+
+function pcBudgetBar(label, budgetRaw, leftRaw, allocRaw, d, dp) {
+  if (budgetRaw == null) return `<div class="hs-bud"><div class="hs-bud-h"><span>${esc(label)}</span><span class="pc-dim">${esc(t('pc.noCapShort'))} · ${esc(t('pc.kAllocShort'))} ${pcAmt(allocRaw, d, dp)}</span></div></div>`;
+  const b = pcNum(budgetRaw, d), l = pcNum(leftRaw, d);
+  const pct = b > 0 ? Math.max(0, Math.min(100, l / b * 100)) : 0;
+  return `<div class="hs-bud"><div class="hs-bud-h"><span>${esc(label)}</span><span><b>${pcAmt(leftRaw, d, dp)}</b><span class="pc-dim"> / ${pcAmt(budgetRaw, d, dp)}</span></span></div>
+    <div class="fd-bar"><i class="a" style="width:${pct.toFixed(1)}%"></i></div></div>`;
+}
+function pcPairRow(p, strategies, ov) {
+  const h = p.hosted;
+  const bd = Number(p.baseDecimals ?? 18), qd = Number(p.quoteDecimals ?? 18);
+  const baseSym = isWbnb(p.base) ? 'BNB' : (p.baseSymbol || '?');
+  const major = majorTicker(baseSym);
+  const row = document.createElement('div');
+  row.className = 'hs-row';
+  row.dataset.strategy = h?.strategy && strategies.some((s) => s.id === h.strategy) ? h.strategy : 'auto';
+  row.dataset.src = h?.priceSource && ['binance', 'okx', 'fixed'].includes(h.priceSource) ? h.priceSource : (major ? 'binance' : 'fixed');
+  const sname = (id) => pcLang(strategies.find((s) => s.id === id)?.name) || id;
+  const srcName = { binance: t('pc.srcBinanceShort'), okx: t('pc.srcOkxShort'), fixed: t('pc.srcFixedShort') };
+  const pill = !h ? `<span class="pc-pill">${esc(t('pc.bNone'))}</span>` : !h.enabled ? `<span class="pc-pill warn">${esc(t('pc.bPaused'))}</span>`
+    : h.status?.state && h.status.state !== 'ok' ? `<span class="pc-pill warn">${esc(t('pc.bAttention'))}</span>` : `<span class="pc-pill ok">${esc(t('pc.bOn'))}</span>`;
+  const u = h?.usage;
+  const metrics = h ? `<div class="hs-metrics">
+      <p class="hs-status">${esc(pcStatusText(h))}</p>
+      <div class="hs-buds">${pcBudgetBar(t('pc.budgetOf').replace('{sym}', baseSym), h.budgetBase, h.remainingBase, p.allocBase, bd, 4)}${pcBudgetBar(t('pc.budgetOf').replace('{sym}', 'USDT'), h.budgetQuote, h.remainingQuote, p.allocQuote, qd, 2)}</div>
+      ${u ? `<p class="pc-help">${esc(t('pc.tradedVal').replace('{sold}', pcAmt(u.soldBase, bd)).replace('{bought}', pcAmt(u.boughtBase, bd)).replaceAll('{sym}', baseSym))}<i>·</i>${esc(t('pc.quoteFlowVal').replace('{spent}', pcAmt(u.spentQuote, qd, 2)).replace('{recv}', pcAmt(u.receivedQuote, qd, 2)))}<i>·</i>${esc(t('pc.kInQuotes'))} ${esc(baseSym)} ${pcAmt(p.inQuotesBase, bd)} / USDT ${pcAmt(p.inQuotesQuote, qd, 2)}</p>` : ''}
+    </div>` : '';
+  const sum = h ? `${esc(sname(row.dataset.strategy))}<i>·</i>${esc(srcName[row.dataset.src] || '')}` : `<span class="pc-dim">${esc(t('pc.notStarted'))}</span>`;
+  const budgetVal = (raw, d) => (raw == null ? '' : formatUnits(BigInt(raw), d));
+  const tiles = strategies.map((s) => `<button type="button" class="hs-tile${s.id === row.dataset.strategy ? ' on' : ''}" data-s="${esc(s.id)}"><b>${esc(pcLang(s.name))}</b><span>${esc(t('pc.sd.' + s.id) !== 'pc.sd.' + s.id ? t('pc.sd.' + s.id) : pcLang(s.desc))}</span></button>`).join('');
+  const segBtn = (v, k) => `<button type="button" data-v="${v}"${row.dataset.src === v ? ' class="on"' : ''}>${esc(t(k))}</button>`;
+  row.innerHTML = `<div class="hs-top">
+      <div class="hs-pair"><b>${esc(baseSym)}/${esc(p.quoteSymbol || 'USDT')}</b><span class="pc-dim">#${esc(p.pairId)}</span>${pill}</div>
+      <div class="hs-sum">${sum}</div>
+      <div class="hs-acts">
+        ${h ? `<button class="pc-textbtn" data-act="${h.enabled ? 'pause' : 'resume'}">${esc(t(h.enabled ? 'pc.pause' : 'pc.resume'))}</button>` : ''}
+        <button class="${h ? 'pc-btn2' : 'pool-cta slim'}" data-act="toggle">${esc(t(h ? 'pc.editBtn' : 'pc.setupBtn'))}</button>
+      </div>
+    </div>
+    ${metrics}
+    <div class="hs-editor hide">
+      <div class="pc-label">${esc(t('pc.strategy'))}</div>
+      <div class="hs-tiles">${tiles}</div>
+      <div data-f="mainParams"></div>
+      <div class="pc-label">${esc(t('pc.priceSrc'))}</div>
+      <div class="pc-seg" data-f="src">${segBtn('binance', 'pc.srcBinanceShort')}${segBtn('okx', 'pc.srcOkxShort')}${segBtn('fixed', 'pc.srcFixedShort')}</div>
+      <div class="hs-src-in">
+        <div data-f="symBox" class="pc-input-pre"><span>${esc(t('pc.symbol'))}</span><input data-f="symbol" value="${esc(h?.symbol ? baseTickerOf(h.symbol) : (major || baseSym))}"></div>
+        <div data-f="fixBox" class="pc-input-unit"><input data-f="fixed" inputmode="decimal" placeholder="${esc(t('pc.fixedPricePh'))}" value="${esc(h?.fixedPrice ? String(h.fixedPrice) : '')}"><span>USDT</span></div>
+      </div>
+      <p class="pc-help" data-f="srcTip"></p>
+      <div class="pc-label">${esc(t('pc.budget'))}</div>
+      <div class="hs-budget-in">
+        <div class="pc-input-unit"><input data-f="bb" inputmode="decimal" placeholder="${esc(t('pc.noCapPh'))}" value="${esc(budgetVal(h?.budgetBase, bd))}"><span>${esc(baseSym)}</span></div>
+        <div class="pc-input-unit"><input data-f="bq" inputmode="decimal" placeholder="${esc(t('pc.noCapPh'))}" value="${esc(budgetVal(h?.budgetQuote, qd))}"><span>USDT</span></div>
+      </div>
+      <p class="pc-help">${esc(t('pc.budgetHint'))}</p>
+      <details class="pc-more" data-f="adv"><summary><b>${esc(t('pc.advanced'))}</b><span class="pc-dim">${esc(t('pc.advancedHint'))}</span></summary><div class="pc-more-body" data-f="advParams"></div></details>
+      <div class="pc-actions hs-foot">
+        <button class="pool-cta slim" data-act="save">${esc(t(!h ? 'pc.start' : h.enabled ? 'pc.save' : 'pc.saveResume'))}</button>
+        <button class="pc-textbtn" data-act="close">${esc(t('pc.cancel'))}</button>
+        ${h ? `<span class="pc-sp"></span><button class="pc-textbtn pc-danger" data-act="stop">${esc(t('pc.stop'))}</button>` : ''}
+      </div>
+      <p class="mmx-status" data-f="prog"></p>
+      <p class="pool-err" data-f="err"></p>
+    </div>`;
+  const q = (k) => row.querySelector(`[data-f="${k}"]`);
+  const renderParams = () => {
+    const def = strategies.find((s) => s.id === row.dataset.strategy) || { params: [] };
+    const cur = h && h.strategy === def.id ? (h.params || {}) : {};
+    const main = MAIN_PARAMS[def.id] || [];
+    const field = (ps) => {
+      const v = cur[ps.key] ?? ps.default;
+      const unit = ps.unit ? pcLang(ps.unit) : '';
+      let input;
+      if (ps.type === 'select') input = `<div class="pc-seg pc-seg-sm" data-p="${esc(ps.key)}" data-val="${esc(String(v))}">${ps.options.map((o) => `<button type="button" data-v="${esc(o.value)}"${String(o.value) === String(v) ? ' class="on"' : ''}>${esc(pcLang(o.label))}</button>`).join('')}</div>`;
+      else if (ps.type === 'bool') return `<label class="pc-check"><input type="checkbox" data-p="${esc(ps.key)}"${v ? ' checked' : ''}><span><b>${esc(pcLang(ps.label))}</b><span class="pc-dim">${esc(pcLang(ps.help))}</span></span></label>`;
+      else {
+        const val = (ps.key === 'lo' || ps.key === 'hi') ? (Number(v) > 0 ? String(v) : '') : String(v);
+        input = unit ? `<div class="pc-input-unit"><input data-p="${esc(ps.key)}" inputmode="decimal" value="${esc(val)}"><span>${esc(unit)}</span></div>` : `<input data-p="${esc(ps.key)}" inputmode="decimal" value="${esc(val)}">`;
+      }
+      return `<div class="pc-field"><label class="pc-label">${esc(pcLang(ps.label))}</label>${input}<p class="pc-help">${esc(pcLang(ps.help))}</p></div>`;
+    };
+    const mainPs = def.params.filter((ps) => main.includes(ps.key)), advPs = def.params.filter((ps) => !main.includes(ps.key));
+    q('mainParams').innerHTML = mainPs.length ? `<div class="pc-grid2">${mainPs.map(field).join('')}</div>` : '';
+    q('advParams').innerHTML = advPs.map(field).join('');
+    q('adv').hidden = !advPs.length;
+    for (const sg of row.querySelectorAll('.pc-seg[data-p]')) for (const b of sg.querySelectorAll('button')) b.onclick = () => { sg.dataset.val = b.dataset.v; for (const x of sg.querySelectorAll('button')) x.classList.toggle('on', x === b); };
+  };
+  const renderSrc = () => {
+    const s = row.dataset.src;
+    for (const b of q('src').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === s);
+    q('symBox').hidden = s === 'fixed'; q('fixBox').hidden = s !== 'fixed';
+    q('srcTip').textContent = t(s === 'fixed' ? 'pc.srcFixedTip' : 'pc.srcExtTip');
+    if (s === 'fixed' && !q('fixed').value) {
+      fetch(api(`/ref-price?token=${p.base}`)).then((r) => r.json()).then((j) => { if (j && j.price > 0 && !q('fixed').value) q('fixed').value = poolPriceStr(Number(j.price)); }).catch(() => {});
+    }
+  };
+  for (const tl of row.querySelectorAll('.hs-tile')) tl.onclick = () => { row.dataset.strategy = tl.dataset.s; for (const x of row.querySelectorAll('.hs-tile')) x.classList.toggle('on', x === tl); renderParams(); };
+  for (const b of q('src').querySelectorAll('button')) b.onclick = () => { row.dataset.src = b.dataset.v; renderSrc(); };
+  renderParams(); renderSrc();
+  const ed = row.querySelector('.hs-editor');
+  if (!h && _pcAdded.has(String(p.pairId))) ed.classList.remove('hide');
+  for (const b of row.querySelectorAll('[data-act]')) {
+    b.onclick = () => {
+      const a = b.dataset.act;
+      if (a === 'toggle') { ed.classList.toggle('hide'); return; }
+      if (a === 'close') { ed.classList.add('hide'); return; }
+      if (a === 'stop') return pcStopHost(p, row);
+      if (a === 'pause') return pcSubmitHost(p, row, false);
+      return pcSubmitHost(p, row, true);
+    };
+  }
+  return row;
+}
+async function pcSubmitHost(p, row, enabled) {
+  const q = (k) => row.querySelector(`[data-f="${k}"]`);
+  const ed = row.querySelector('.hs-editor');
+  const err = q('err'), prog = q('prog');
+  err.textContent = ''; prog.textContent = '';
+  const showErr = (m) => { ed.classList.remove('hide'); err.textContent = m; };
+  if (!account || !prov()) { showErr(t('pool.needWallet')); return; }
+  const strategies = await pcStrategies();
+  const strategy = row.dataset.strategy;
+  const def = strategies.find((s) => s.id === strategy);
+  if (!def) { showErr(t('pc.needStrategy')); return; }
+
+  const params = {};
+  for (const ps of def.params) {
+    const el = row.querySelector(`[data-p="${ps.key}"]`); if (!el) continue;
+    if (ps.type === 'bool') params[ps.key] = el.checked;
+    else if (ps.type === 'select') params[ps.key] = el.dataset.val;
+    else { const n = Number(String(el.value).replace(/,/g, '')); if (!Number.isFinite(n) || String(el.value).trim() === '') { if (!MAIN_PARAMS[strategy]?.includes(ps.key)) q('adv').open = true; showErr(t('pc.badParam').replace('{p}', pcLang(ps.label))); el.focus(); return; } params[ps.key] = n; }
+  }
+  const priceSource = row.dataset.src;
+  const symbol = priceSource === 'fixed' ? '' : String(q('symbol').value || '').trim().toUpperCase();
+  const fixedPrice = priceSource === 'fixed' ? String(q('fixed').value || '').replace(/,/g, '').trim() : '';
+  if (priceSource !== 'fixed' && !/^[A-Z0-9]{2,15}$/.test(symbol)) { showErr(t('pc.needSymbol')); return; }
+  if (priceSource === 'fixed' && !(Number(fixedPrice) > 0)) { showErr(t('pc.needFixed')); return; }
+  const bd = Number(p.baseDecimals ?? 18), qd = Number(p.quoteDecimals ?? 18);
+  const toRaw = (v, d) => { const s = String(v || '').replace(/,/g, '').trim(); if (!s) return ''; return parseUnits(s, d).toString(); };
+  let budgetBase, budgetQuote;
+  try { budgetBase = toRaw(q('bb').value, bd); budgetQuote = toRaw(q('bq').value, qd); } catch { showErr(t('pc.badBudget')); return; }
+  for (const b of row.querySelectorAll('button')) b.disabled = true;
+  const st = enabled ? prog : (row.querySelector('.hs-status') || prog);
+  try {
+    prog.style.color = 'var(--muted)';
+    if (enabled) await pcEnsureAllowanceMode((m) => { st.textContent = m; });
+    prog.style.color = 'var(--muted)'; st.textContent = t('pc.stSign');
+    await ensureChainClock();
+    const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
+    const typedData = {
+      types: {
+        EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+        MMHost: [
+          { name: 'maker', type: 'address' }, { name: 'pairId', type: 'uint256' }, { name: 'strategy', type: 'string' }, { name: 'params', type: 'string' },
+          { name: 'priceSource', type: 'string' }, { name: 'symbol', type: 'string' }, { name: 'fixedPrice', type: 'string' },
+          { name: 'budgetBase', type: 'string' }, { name: 'budgetQuote', type: 'string' }, { name: 'enabled', type: 'bool' },
+          { name: 'deadline', type: 'uint256' }, { name: 'nonce', type: 'uint256' },
+        ],
+      },
+      domain: { name: 'SorDexHostedMM', version: '3', chainId: CONFIG.chainId, verifyingContract: CONFIG.settler },
+      primaryType: 'MMHost',
+      message: { maker: account, pairId: String(p.pairId), strategy, params: canonicalParams(params), priceSource, symbol, fixedPrice, budgetBase, budgetQuote, enabled, deadline: String(deadline), nonce },
+    };
+    const signature = await prov().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
+    st.textContent = t('pc.stSubmit');
+    const r = await fetch(api('/mm/host'), { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ maker: account, pairId: String(p.pairId), strategy, params, priceSource, symbol, fixedPrice, budgetBase, budgetQuote, enabled, signature, deadline, nonce }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { st.textContent = ''; showErr(pcApiErr(j, t('pc.hostFail'))); for (const b of row.querySelectorAll('button')) b.disabled = false; return; }
+    _pcAdded.delete(String(p.pairId));
+    toast(t(enabled ? 'pc.hostSaved' : 'pc.hostPausedMsg'), 'ok', 2500);
+    pcRenderHost();
+  } catch (e) {
+    st.textContent = '';
+    showErr(isRejected(e) ? t('pc.signRejected') : (e?.userMsg || t('pc.hostFail')));
+    for (const b of row.querySelectorAll('button')) b.disabled = false;
+  }
+}
+async function pcStopHost(p, row) {
+  const q = (k) => row.querySelector(`[data-f="${k}"]`);
+  if (!window.confirm(t('pc.stopAsk'))) return;
+  const err = q('err'), prog = q('prog'); err.textContent = '';
+  for (const b of row.querySelectorAll('button')) b.disabled = true;
+  try {
+    prog.style.color = 'var(--muted)'; prog.textContent = t('pc.stSign');
+    await ensureChainClock();
+    const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
+    const signature = await signMMAction('MMUnsubscribe', p.pairId, null, deadline, nonce);
+    const r = await fetch(api('/mm/unsubscribe'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ maker: account, pairId: String(p.pairId), signature, deadline, nonce }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { prog.textContent = ''; err.textContent = pcApiErr(j, t('pc.hostFail')); for (const b of row.querySelectorAll('button')) b.disabled = false; return; }
+    toast(t('pc.stopped'), 'ok', 2500);
+    pcRenderHost();
+  } catch (e) {
+    prog.textContent = '';
+    err.textContent = isRejected(e) ? t('pc.signRejected') : t('pc.hostFail');
+    for (const b of row.querySelectorAll('button')) b.disabled = false;
+  }
+}
+async function pcAuthHost() {
+  const err = $('hsErr'); err.textContent = '';
+  if (!wallet) { err.textContent = t('pool.needWallet'); return; }
+  if (!(await fetchBotAgent())) { err.textContent = t('pc.hostDown'); return; }
+  if (!(await poolConfirmHost())) return;
+  try {
+    const h = await sendContractTx({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'setHost', args: [CONFIG.mmHost, agentExpiryWanted()], account, gas: 150000n });
+    toast(t('pc.stConfirming'), 'info', 2000);
+    await waitOk(h);
+    toast(t('pc.hostAuthed'), 'ok', 2500);
+    pcRenderHost();
+  } catch (e) { err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail')); }
+}
+async function pcRevokeHost() {
+  const err = $('hsErr'); err.textContent = '';
+  if (!window.confirm(t('pc.hostRevokeAsk'))) return;
+  try {
+    const h = await sendContractTx({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'setHost', args: [CONFIG.mmHost, 0n], account, gas: 150000n });
+    await waitOk(h);
+    toast(t('pc.hostRevoked'), 'ok', 2500);
+    pcRenderHost();
+  } catch (e) { err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail')); }
+}
+
+async function pcPauseAll(want) {
+  const err = $('hsErr'); err.textContent = '';
+  if (!wallet) { err.textContent = t('pool.needWallet'); return; }
+  if (want && !window.confirm(t('pool.pauseAsk'))) return;
+  try {
+    const h = await sendContractTx({ address: CONFIG.settler, abi: quotingPauseAbi, functionName: 'setQuotingPaused', args: [account, want], account, gas: 120000n });
+    await waitOk(h);
+    toast(t(want ? 'pc.allPausedMsg' : 'pc.allResumedMsg'), 'ok', 2500);
+    pcRenderHost();
+  } catch (e) { err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail')); }
+}
+
+async function poolOpenMyTokens() {
+  const box = $('poolMyTokList');
+  if (!box) return;
+  if (!box.classList.contains('hide')) { box.classList.add('hide'); return; }
+  box.classList.remove('hide');
+  if (!account) { box.innerHTML = `<div class="pool-mytok-empty">${esc(t('pool.myTokensNeedWallet'))}</div>`; return; }
+  box.innerHTML = `<div class="pool-mytok-empty">${esc(t('pool.myTokensLoading'))}</div>`;
+  try {
+    const r = await fetch(api(`/wallet-tokens?address=${account}`));
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error('load');
+    const list = (j.tokens || []).filter((x) => (x.token || '').toLowerCase() !== (CONFIG.quoteToken || '').toLowerCase());
+    if (!list.length) { box.innerHTML = `<div class="pool-mytok-empty">${esc(t('pool.myTokensEmpty'))}</div>`; return; }
+    box.innerHTML = list.map((x) => `<button type="button" class="pool-mytok-item" data-tok="${esc(x.token)}"><span>${esc(x.symbol || x.token.slice(0, 8))}</span><small>${esc(fmt(Number(x.balance) / 10 ** x.decimals, 4))}</small></button>`).join('');
+  } catch { box.innerHTML = `<div class="pool-mytok-empty">${esc(t('pool.myTokensFail'))}</div>`; }
+}
+
+function poolPriceStr(v) {
+  if (!(v > 0)) return '-';
+  if (v >= 1) return v.toFixed(4);
+  const s = v.toPrecision(6);
+  return /e/i.test(s) ? v.toFixed(Math.min(30, Math.ceil(-Math.log10(v)) + 5)).replace(/0+$/, '') : s.replace(/0+$/, '');
+}
+const POOL_DEV_WARN = 0.2;
 
 let _createFee = null;
-async function poolShowCreateFee() {
-  const row = $('poolFeeRow'); if (!row) return;
-  if (_createFee === null) {
-    try { _createFee = await pub.readContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createFee' }); } catch { _createFee = 0n; }
-  }
-  const show = pool.mode === 'create' && _createFee > 0n;
-  row.hidden = !show;
-  if (show) $('poolFeeShow').textContent = `${formatUnits(_createFee, 18)} BNB`;
-}
-
-function poolShortSide(baseNeed, quoteNeed) {
-  if (!poolBal.loaded) return null;
-  if (baseNeed > poolBal.base * (1 + 1e-9)) return 'base';
-  if (quoteNeed > poolBal.quote * (1 + 1e-9)) return 'quote';
-  return null;
-}
-function poolShortMsg(sideKey) {
-  return sideKey === 'base'
-    ? t('pool.balShortBase').replace('{sym}', pool.symbol || t('pool.curToken')).replace('{n}', fmt(poolBal.base, 4))
-    : t('pool.balShortQuote').replace('{n}', fmt(poolBal.quote, 2));
-}
 
 const floorFix = (v, d) => (Math.floor(v * 10 ** d) / 10 ** d).toFixed(d);
 
@@ -3813,329 +6155,193 @@ async function waitForPairIndexed(pairId, tries = 15, gapMs = 2500) {
   return false;
 }
 
-async function postListingMeta(pairId, createTx) {
+const MMC_RPC = 'https://bsc-dataseed.binance.org';
+const mmc = { pairs: [], live: 0, st: null };
+const eqAddr = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
+const isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a || '').trim());
+const mmwNow = () => Math.floor(chainNow());
 
+const mmwPx = (p) => { if (!(p > 0)) return '-'; if (p >= 1) return fmt(p, 4); const d = Math.min(20, -Math.floor(Math.log10(p)) + 4); return p.toFixed(d).replace(/0+$/, '').replace(/\.$/, ''); };
+const mmcVal = (id) => ($(id)?.value || '').trim();
+const mmcAddr = (id) => (isAddr(mmcVal(id)) ? mmcVal(id) : '');
+const mmcPair = () => mmc.pairs.find((p) => String(p.pairId) === mmcVal('mmcPair')) || null;
+const mmcNum = (id) => { const v = Number(mmcVal(id)); return v > 0 && Number.isFinite(v) ? v : 0; };
+function mmcWei(id, dec) { const v = mmcVal(id); if (!v || !(Number(v) > 0)) return null; try { return parseUnits(v, dec); } catch { return null; } }
+
+const mmcNeedAgent = () => { const s = mmcAddr('mmcSigner'); return !!s && !eqAddr(s, mmcAddr('mmcMaker')); };
+
+async function mmcLoadPairs() {
   try {
-    const list = await fetch(api('/pairs')).then((r) => (r.ok ? r.json() : []));
-    const m = Array.isArray(list) ? list.find((p) => String(p.pairId) === String(pairId)) : null;
-    if (m && (m.displayName || m.logo)) return 'exists';
+    const list = aliasPairs(await (await fetch(api('/pairs'))).json());
+    mmc.pairs = aliasPairs(Array.isArray(list) ? list : []).filter((p) => p.listingComplete === true);
+  } catch { mmc.pairs = []; }
+  const sel = $('mmcPair'); if (!sel) return;
+  const cur = sel.value || new URLSearchParams(location.search).get('pair') || '';
+  sel.innerHTML = `<option value="">${esc(t(mmc.pairs.length ? 'mmw.pairPick' : 'mmw.pairNone'))}</option>` + mmc.pairs.map((p) =>
+    `<option value="${esc(p.pairId)}">${esc((p.baseSymbol || p.base.slice(0, 8)) + '/' + (p.quoteSymbol || 'USDT'))} · #${esc(p.pairId)} · ${esc(p.base.slice(0, 6) + '…' + p.base.slice(-4))}</option>`).join('');
+  if (cur && mmc.pairs.some((p) => String(p.pairId) === String(cur))) sel.value = cur;
+}
+async function mmcLoadLive() {
+  const pr = mmcPair(); mmc.live = 0; if (!pr) return;
+  await pairDecOk(pr);
+  try {
+    const tk = await fetch(api('/public/tickers')).then((r) => r.json());
+    const row = (Array.isArray(tk) ? tk : []).find((x) => String(x.pool_id) === String(pr.pairId));
+    if (row && Number(row.last_price) > 0) mmc.live = Number(row.last_price);
   } catch {}
-  if (!createTx) return 'skip';
-  const displayName = $('poolName')?.value || pool.name || '';
-  const logo = $('poolLogo')?.value || pool.logo || '';
-  await ensureChainClock();
-  const deadline = Math.floor(chainNow()) + 600;
-  const typedData = {
-    types: {
-      EIP712Domain: [
-        { name: 'name', type: 'string' }, { name: 'version', type: 'string' },
-        { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' },
-      ],
-      ListingMeta: [
-        { name: 'pairId', type: 'uint256' }, { name: 'displayName', type: 'string' }, { name: 'logo', type: 'string' },
-        { name: 'deadline', type: 'uint256' },
-      ],
-    },
-    domain: { name: 'SorDexListingMeta', version: '1', chainId: CONFIG.chainId, verifyingContract: CONFIG.listing },
-    primaryType: 'ListingMeta',
-    message: { pairId: String(pairId), displayName, logo, deadline: String(deadline) },
-  };
-  const signature = await window.ethereum.request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
-  const r = await fetch(api('/listing-meta'), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pairId: String(pairId), logo, displayName, txHash: createTx, signature, deadline }),
-  });
-  if (r.ok) return 'ok';
-  if (r.status === 409) return 'exists';
-  throw Object.assign(new Error(`listing-meta ${r.status}`), { userMsg: t(r.status === 403 ? 'pool.metaNotCreator' : 'pool.metaFail') });
-}
-
-async function postSubscribe(pairId, mmParams) {
-  await ensureChainClock();
-  const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
-  const sig = await signMMAction('MMSubscribe', String(pairId), mmParams, deadline, nonce);
-  let lastErr = null;
-  for (let i = 0; i < 5; i++) {
+  if (!(mmc.live > 0)) {
     try {
-      const r = await fetch(`${CONFIG.apiBase}/mm/subscribe`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ maker: account, pairId: String(pairId), params: mmParams, signature: sig, deadline, nonce }),
-      });
-      if (r.ok) return;
-      lastErr = new Error(`subscribe ${r.status}`);
-    } catch (e) { lastErr = e; }
-    await new Promise((res) => setTimeout(res, 3000));
-  }
-  throw lastErr || new Error('subscribe failed');
-}
-
-const OB_STEPS = {
-  create:       { i18n: 'ob.stepCreate',       sign: true },
-  index:        { i18n: 'ob.stepIndex',        sign: false },
-  approveBase:  { i18n: 'ob.stepApproveBase',  sign: true },
-  approveQuote: { i18n: 'ob.stepApproveQuote', sign: true },
-  deposit:      { i18n: 'ob.stepDeposit',      sign: true },
-  agent:        { i18n: 'ob.stepAgent',        sign: true },
-  band:         { i18n: 'ob.stepBand',         sign: true },
-  subscribe:    { i18n: 'ob.stepSubscribe',    sign: true },
-};
-let obPlan = [];
-
-function obRender() {
-  const box = $('poolSteps'); if (!box) return;
-  if (!obPlan.length) { box.hidden = true; box.innerHTML = ''; return; }
-  box.hidden = false;
-  const remainSign = obPlan.filter((s) => s.status !== 'done' && s.status !== 'skip' && OB_STEPS[s.key].sign).length;
-  const rows = obPlan.map((s) => {
-    const cls = s.status;
-    const stTxt = t('ob.' + (s.status === 'doing' ? 'doing' : s.status === 'done' ? 'done' : s.status === 'skip' ? 'skip' : 'pending'));
-    return `<div class="ob-step ob-${cls}"><span class="ob-dot"></span><span class="ob-label">${esc(t(OB_STEPS[s.key].i18n))}</span><span class="ob-stat">${esc(stTxt)}</span></div>`;
-  }).join('');
-  box.innerHTML = `<div class="ob-head">${esc(t('ob.title'))}<span class="ob-need">${esc(t('ob.needSign').replace('{n}', remainSign))}</span></div>${rows}<div class="ob-hint">${esc(t('ob.signHint'))}</div>`;
-}
-function obSet(key, status) { const s = obPlan.find((x) => x.key === key); if (s) { s.status = status; obRender(); } }
-
-async function obBuildPlan(mode, resume, pairId, bWei, qWei, agent, exComplete) {
-  const keys = [];
-  if (mode === 'create') keys.push('create');
-  keys.push('index');
-  if (!resume) {
-
-    try { const a = await pub.readContract({ address: pool.token, abi: erc20Abi, functionName: 'allowance', args: [account, CONFIG.vault] }); if (a < bWei) keys.push('approveBase'); } catch { keys.push('approveBase'); }
-    try { const a = await pub.readContract({ address: CONFIG.quoteToken, abi: erc20Abi, functionName: 'allowance', args: [account, CONFIG.vault] }); if (a < qWei) keys.push('approveQuote'); } catch { keys.push('approveQuote'); }
-    keys.push('deposit');
-  }
-  if (agent) {
-    let authorized = false;
-    if (pairId) { try { const exp = await pub.readContract({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'agentExpiry', args: [account, agent] }); authorized = Number(exp) > Math.floor(Date.now() / 1000); } catch {} }
-    if (!authorized) keys.push('agent');
-    let bandSet = false;
-    if (pairId) { try { const b = await pub.readContract({ address: CONFIG.settler, abi: settlerBandAbi, functionName: 'makerBand', args: [account, BigInt(pairId)] }); bandSet = Boolean(b[4]); } catch {} }
-    if (!bandSet) keys.push('band');
-    if (!exComplete) keys.push('subscribe');
-  }
-  obPlan = keys.map((k) => ({ key: k, status: 'pending' }));
-  obRender();
-}
-
-function runSignQueue(tasks) {
-  const btn = $('poolSignBtn');
-
-  { const ab = $('poolAddBtn'); if (ab) ab.hidden = true; }
-  if (!btn) {
-    return (async () => { for (const task of tasks) { obSet(task.key, 'doing'); task.hash = await task.send(); } })();
-  }
-  return new Promise((resolve) => {
-    let i = 0;
-    const show = () => {
-      if (i >= tasks.length) { btn.hidden = true; btn.onclick = null; return; }
-      btn.hidden = false; btn.disabled = false;
-      btn.textContent = `${t('ob.signBtn')}（${i + 1}/${tasks.length}）· ${t(OB_STEPS[tasks[i].key].i18n)}`;
-    };
-    btn.onclick = async () => {
-      if (i >= tasks.length) return;
-      const task = tasks[i];
-      btn.disabled = true; btn.textContent = t('order.submitBusy');
-      obSet(task.key, 'doing');
-      try {
-        task.hash = await task.send();
-        i++;
-        if (i >= tasks.length) { btn.hidden = true; btn.onclick = null; resolve(); }
-        else show();
-      } catch (e) {
-        obSet(task.key, 'pending');
-        show();
-      }
-    };
-    show();
-  });
-}
-
-async function poolAddLiquidity() {
-  const err = $('poolErr2'), prog = $('poolProgress');
-  err.style.color = 'var(--sell)'; err.textContent = ''; prog.textContent = '';
-  { const sb = $('poolSignBtn'); if (sb) { sb.hidden = true; sb.onclick = null; } }
-  if (!account || !wallet) { err.textContent = t('pool.needWallet'); return; }
-  if (!pool.token) { err.textContent = t('pool.needToken'); return; }
-  if (!CONFIG.vault || !CONFIG.settler || !CONFIG.quoteToken) { err.textContent = t('pool.notConfigured'); return; }
-  if (pool.mode === 'create' && !CONFIG.listing) { err.textContent = t('pool.noContract'); return; }
-  let baseNum = Number($('poolBaseAmt').value || 0);
-  let quoteNum = Number($('poolQuoteAmt').value || 0);
-  const qDec = await usdtDecimals();
-
-  let pairId = null;
-  let createTx = '';
-  let obExComplete = false;
-  if (pool.mode === 'add') {
-    try {
-      const listPairs = await (await fetch(api('/pairs'))).json();
-      const ex = Array.isArray(listPairs) ? listPairs.find((p) => (p.base || '').toLowerCase() === pool.token.toLowerCase()) : null;
-      if (ex) { pairId = String(ex.pairId); obExComplete = ex.listingComplete === true; }
-    } catch {}
-    if (!pairId) { err.textContent = t('pool.needToken'); return; }
-  }
-
-  let vaultBaseHuman = 0, vaultQuoteHuman = 0;
-  if (pool.mode === 'add') {
-    try {
-      const [vb, vq] = await Promise.all([
-        pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'availableOf', args: [account, BigInt(pairId), pool.token] }),
-        pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'availableOf', args: [account, BigInt(pairId), CONFIG.quoteToken] }),
-      ]);
-      vaultBaseHuman = Number(vb) / 10 ** pool.decimals;
-      vaultQuoteHuman = Number(vq) / 10 ** qDec;
+      const b = await fetch(api(`/mixed-book?pairId=${pr.pairId}`)).then((r) => r.json());
+      const bid = Number(b?.bids?.[0]?.price || 0), ask = Number(b?.asks?.[0]?.price || 0);
+      mmc.live = bid > 0 && ask > 0 ? (bid + ask) / 2 : (bid || ask);
     } catch {}
   }
-  const noNewAmt = !(baseNum > 0) && !(quoteNum > 0);
-  const resume = pool.mode === 'add' && noNewAmt && vaultBaseHuman > 0 && vaultQuoteHuman > 0;
+}
 
-  if (resume) {
+function mmcBuildCalls(revoke = false) {
+  const pr = mmcPair(); if (!pr) return [];
+  if (pr.decMismatch && !revoke) { const e = $('mmcErr'); if (e) e.textContent = t('err.decMismatch'); return []; }
+  const S = CONFIG.settler, X = CONFIG.exchange, bd = pr.baseDecimals ?? 18, qd = pr.quoteDecimals ?? 18, sym = pr.baseSymbol || t('pool.curToken');
+  const calls = [];
+  const push = (key, title, desc, to, sig, args, abi, fn, argv) => calls.push({ key, title, desc, to, sig, args, data: encodeFunctionData({ abi, functionName: fn, args: argv }) });
+  const signer = mmcAddr('mmcSigner');
 
-    if (!(pool.mid > 0)) pool.mid = vaultQuoteHuman / vaultBaseHuman;
-  } else {
-    if (noNewAmt) { err.textContent = t('pool.needAmt'); return; }
-
-    if (pool.mid > 0) {
-      if (!(baseNum > 0)) baseNum = quoteNum / pool.mid;
-      if (!(quoteNum > 0)) quoteNum = baseNum * pool.mid;
-    }
-    if (!(baseNum > 0) || !(quoteNum > 0) || !(pool.mid > 0)) { err.textContent = t('pool.needAmt'); return; }
-    { const short = poolShortSide(baseNum, quoteNum); if (short) { err.textContent = poolShortMsg(short); return; } }
-    const Vtot = quoteNum + baseNum * pool.mid;
-    if (strat3(Vtot, pool.minNotional).tooThin) { err.textContent = t('pool.tooThin'); return; }
+  if (revoke) {
+    if (isAddr(signer)) push('revokeAgent', t('mmc.rvAgent'), t('mmc.rvAgentD'), S, 'setAgent(address agent, uint64 expiry)',
+      [['agent', signer, t('mmc.aSigner')], ['expiry', '0', t('mmc.aExpiry0')]], settlerAgentAbi, 'setAgent', [signer, 0n]);
+    return calls;
   }
-
-  const obAgent = await fetchBotAgent().catch(() => null);
-  let obBWei = 0n, obQWei = 0n;
-  if (!resume) {
-    try { obBWei = parseUnits(baseNum.toFixed(Math.min(pool.decimals, 8)), pool.decimals); } catch {}
-    try { obQWei = parseUnits(quoteNum.toFixed(2), qDec); } catch {}
+  if (mmcNeedAgent()) {
+    const days = Math.max(1, Math.min(3650, Math.floor(mmcNum('mmcDays') || 180)));
+    const until = mmwNow() + days * 86400;
+    push('agent', t('mmc.cAgent'), t('mmc.cAgentD'), S, 'setAgent(address agent, uint64 expiry)',
+      [['agent', signer, t('mmc.aSigner')], ['expiry', String(until), t('mmc.aExpiry').replace('{date}', fmtLocalTs(until))]], settlerAgentAbi, 'setAgent', [signer, BigInt(until)]);
+    const lo = mmcNum('mmcLo'), hi = mmcNum('mmcHi');
+    const flo = lo > 0 ? priceToFraction(lo, bd, qd) : null, fhi = hi > 0 ? priceToFraction(hi, bd, qd) : null;
+    if (flo && fhi && hi > lo) push('band', t('mmc.cBand'), t('mmc.cBandD'), S, 'setPriceBand(uint256 pairId, uint256 minNum, uint256 minDen, uint256 maxNum, uint256 maxDen)',
+      [['pairId', String(pr.pairId), t('mmc.aPair')], ['minNum', flo.num.toString(), t('mmc.aMin').replace('{p}', mmwPx(lo))], ['minDen', flo.den.toString(), ''],
+       ['maxNum', fhi.num.toString(), t('mmc.aMax').replace('{p}', mmwPx(hi))], ['maxDen', fhi.den.toString(), '']], settlerBandAbi, 'setPriceBand', [BigInt(pr.pairId), flo.num, flo.den, fhi.num, fhi.den]);
   }
-  await obBuildPlan(pool.mode, resume, pairId, obBWei, obQWei, obAgent, obExComplete);
+  return calls;
+}
 
+function mmcRender() {
+  const pr = mmcPair();
+  if ($('mmcLive')) $('mmcLive').textContent = pr ? (mmc.live > 0 ? `${mmwPx(mmc.live)} USDT` : t('mmw.liveNone')) : '-';
+  const need = mmcNeedAgent();
+  if ($('mmcAgentBox')) $('mmcAgentBox').hidden = !need;
+  const lo = mmcNum('mmcLo'), hi = mmcNum('mmcHi'), tip = $('mmcRangeTip');
+  if (tip) {
+    tip.classList.remove('pool-hint-warn');
+    if (!need) tip.textContent = t('mmc.needSigner');
+    else if (!(lo > 0) || !(hi > 0)) { tip.textContent = t('mmc.rangeNeed'); tip.classList.add('pool-hint-warn'); }
+    else if (hi <= lo) { tip.textContent = t('mmw.rangeBad'); tip.classList.add('pool-hint-warn'); }
+    else if (mmc.live > 0 && (mmc.live < lo || mmc.live > hi)) { tip.textContent = t('mmw.rangeOut').replace('{p}', mmwPx(mmc.live)); tip.classList.add('pool-hint-warn'); }
+    else tip.textContent = t('mmw.rangeTip');
+  }
+  const box = $('mmcCalls');
+  if (!pr) { if (box) box.textContent = t('mmc.pickPair'); return; }
+  const n = mmcBuildCalls().length;
+  if (box) box.textContent = n ? t('mmc.stepsTip').replace('{n}', n) : t('mmc.needSigner');
+}
+
+async function mmcCheck() {
+  const maker = mmcAddr('mmcMaker'), pr = mmcPair(), box = $('mmcStatus'), err = $('mmcErr');
+  err.textContent = '';
+  if (!maker) { err.textContent = t('mmc.makerNeed'); return; }
+  if (!pr) { err.textContent = t('mmc.pickPair'); return; }
+  const q = new URLSearchParams({ maker, pairId: String(pr.pairId), fresh: '1' });
+  const sg = mmcAddr('mmcSigner'); if (sg) q.set('signer', sg);
   try {
-    if (pool.mode === 'create') {
-      const tickDecimals = priceTickDecimals(String(pool.mid));
+    const r = await fetch(api('/mm/onboard-status?' + q)); const st = await r.json();
+    if (!r.ok) { err.textContent = mmxErrMsg(r.status, st); return; }
+    const p = st.pair, bd = pr.baseDecimals ?? 18, qd = pr.quoteDecimals ?? 18;
+    const n = (x, d) => (x == null ? '-' : fmt(Number(formatUnits(BigInt(x), d)), 4));
+    const row = (k, v, ok) => `<div class="pool-info-row"><span>${esc(k)}</span><span class="${ok === undefined ? '' : ok ? 'up' : 'down'}">${esc(v)}</span></div>`;
+    const b = p.bandHuman;
+    box.innerHTML = row(t('mmc.sCustody'), st.custody === 'allowance' ? t('mmc.sAllowance') : t('mmc.sVault'), st.custody === 'allowance') +
+      row(t('mmc.sBase').replace('{sym}', pr.baseSymbol || ''), `${n(p.base.allowance, bd)} / ${n(p.base.balance, bd)}`) +
+      row(t('mmc.sQuote'), `${n(p.quote.allowance, qd)} / ${n(p.quote.balance, qd)}`) +
+      (sg ? row(t('mmc.sSigner'), Number(st.signerExpiry) > st.now ? t('mmc.sUntil').replace('{d}', fmtLocalTs(st.signerExpiry).split(' ')[0]) : t('mmc.sNo'), Number(st.signerExpiry) > st.now) : '') +
+      row(t('mmc.sBand'), b && b.lo > 0 && b.hi > 0 ? `${mmwPx(b.lo)} ~ ${mmwPx(b.hi)}` : t('mmc.sNo'), b && b.lo > 0 && b.hi > 0) +
+      row(t('mmc.sKey'), st.key?.hasKey ? t('mmx.stActive') : t('mmc.sNo'), !!st.key?.hasKey);
+    box.hidden = false;
+  } catch { err.textContent = t('mmw.stFail'); }
+}
 
-      const { tickNum, tickDen } = rawTick(tickDecimals, pool.decimals, qDec);
-      const minBaseQty = 10n ** BigInt(Math.max(pool.decimals - 3, 0));
-      const minNotional = 10n ** BigInt(Math.max(qDec - 3, 0));
-      let fee = 0n;
-      try { fee = await pub.readContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createFee' }); } catch {}
-      if (fee > 0n) {
-        let bnb = null;
-        try { bnb = await pub.getBalance({ address: account }); } catch {}
-        if (bnb !== null && bnb < fee) { err.textContent = t('pool.createFeeShort').replace('{fee}', formatUnits(fee, 18)); return; }
-      }
-      obSet('create', 'doing');
-      prog.style.color = 'var(--muted)'; prog.textContent = t('pool.stCreating');
-      let existsAlready = false;
-      try {
-        await pub.simulateContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createPair', args: [pool.token, tickNum, tickDen, minBaseQty, minNotional, 0n], value: fee, account });
-      } catch (e) {
-
-        const hay = (JSON.stringify(e?.cause ?? '') + ' ' + (e?.message || '')).toLowerCase();
-        if (e?.cause?.data?.errorName === 'PairExists' || hay.includes('0x3d77e891')) existsAlready = true;
-        else { prog.textContent = ''; err.textContent = listingErrMsg(e); return; }
-      }
-      if (existsAlready) {
-        pool.mode = 'add';
-        try { const list = await (await fetch(api('/pairs'))).json(); const ex = Array.isArray(list) ? list.find((p) => (p.base || '').toLowerCase() === pool.token.toLowerCase()) : null; if (ex) pairId = String(ex.pairId); } catch {}
-        obSet('create', 'done');
-      } else {
-        const hash = await sendContractTx({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'createPair', args: [pool.token, tickNum, tickDen, minBaseQty, minNotional, 0n], value: fee, account });
-        const rcpt = await waitOk(hash);
-        createTx = hash;
-        for (const log of rcpt.logs) {
-          if (log.address.toLowerCase() !== CONFIG.listing.toLowerCase()) continue;
-          if (log.topics && log.topics.length >= 2) { pairId = String(BigInt(log.topics[1])); break; }
-        }
-        if (!pairId) { try { pairId = String(await pub.readContract({ address: CONFIG.listing, abi: listingCreateAbi, functionName: 'pairCount' })); } catch {} }
-        prog.style.color = 'var(--buy)'; prog.textContent = `${t('pool.stCreated')} #${pairId}`;
-        obSet('create', 'done');
-      }
+const MMC_GAS = { approveBase: 80000n, approveQuote: 80000n, revokeBase: 80000n, revokeQuote: 80000n, custody: 100000n, agent: 150000n, revokeAgent: 150000n, band: 250000n };
+let _mmcBusy = false;
+async function mmcSend(calls, doneKey) {
+  const err = $('mmcErr'), st = $('mmcProg');
+  err.textContent = ''; err.style.color = 'var(--sell)';
+  if (_mmcBusy) return;
+  if (!account || !wallet) { err.textContent = t('mmc.makerNeed'); return; }
+  if (!calls.length) { err.textContent = t(mmcPair() ? 'mmc.needSigner' : 'mmc.pickPair'); return; }
+  _mmcBusy = true;
+  for (const b of ['mmcAuth', 'mmcRevokeBtn', 'mmcCheck']) if ($(b)) $(b).disabled = true;
+  try {
+    for (let i = 0; i < calls.length; i++) {
+      const c = calls[i];
+      st.style.color = 'var(--muted)'; st.textContent = t('mmc.stSigning').replace('{i}', i + 1).replace('{n}', calls.length).replace('{t}', c.title);
+      const hash = await wallet.sendTransaction({ account, to: c.to, data: c.data, gas: MMC_GAS[c.key] });
+      st.textContent = t('mmc.stConfirming').replace('{i}', i + 1).replace('{n}', calls.length);
+      const rc = await pub.waitForTransactionReceipt({ hash });
+      if (rc.status !== 'success') { err.textContent = t('mmc.stReverted').replace('{t}', c.title); st.textContent = ''; return; }
     }
-
-    obSet('index', 'doing');
-    prog.style.color = 'var(--muted)'; prog.textContent = t('pool.stIndexing');
-    await waitForPairIndexed(pairId);
-    try {
-      const res = await postListingMeta(pairId, createTx);
-      if (res === 'skip') { prog.style.color = 'var(--muted)'; prog.textContent = t('pool.metaSkip'); }
-    } catch (e) {
-      prog.textContent = '';
-
-      if (/user rejected|user denied|4001/i.test(String(e?.message || '') + String(e?.code || ''))) { prog.style.color = 'var(--muted)'; prog.textContent = t('pool.metaSkip'); }
-      else { err.textContent = txErrMsg(e, t('pool.metaFail')); return; }
-    }
-    obSet('index', 'done');
-
-    const tasks = [];
-    if (!resume) {
-      const bWei = parseUnits(baseNum.toFixed(Math.min(pool.decimals, 8)), pool.decimals);
-      const qWei = parseUnits(quoteNum.toFixed(2), qDec);
-      let alB = 0n, alQ = 0n;
-      try { alB = await pub.readContract({ address: pool.token, abi: erc20Abi, functionName: 'allowance', args: [account, CONFIG.vault] }); } catch {}
-      try { alQ = await pub.readContract({ address: CONFIG.quoteToken, abi: erc20Abi, functionName: 'allowance', args: [account, CONFIG.vault] }); } catch {}
-      if (alB < bWei) tasks.push({ key: 'approveBase', send: () => sendContractTx({ address: pool.token, abi: erc20Abi, functionName: 'approve', args: [CONFIG.vault, bWei], account, gas: 80000n }) });
-      if (alQ < qWei) tasks.push({ key: 'approveQuote', send: () => sendContractTx({ address: CONFIG.quoteToken, abi: erc20Abi, functionName: 'approve', args: [CONFIG.vault, qWei], account, gas: 80000n }) });
-      tasks.push({ key: 'deposit', send: () => sendContractTx({ address: CONFIG.vault, abi: vaultAbi, functionName: 'deposit2', args: [BigInt(pairId), pool.token, bWei, CONFIG.quoteToken, qWei], account, gas: 800000n }) });
-    }
-    const agent = await fetchBotAgent();
-    if (agent) {
-      let authorized = false;
-      try { const exp = await pub.readContract({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'agentExpiry', args: [account, agent] }); authorized = Number(exp) > Math.floor(Date.now() / 1000); } catch {}
-      if (!authorized) tasks.push({ key: 'agent', send: () => sendContractTx({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'setAgent', args: [agent, BigInt(Math.floor(Date.now() / 1000) + AGENT_TTL_DAYS * 86400)], account, gas: 100000n }) });
-
-      let bandSet = false;
-      try { const b = await pub.readContract({ address: CONFIG.settler, abi: settlerBandAbi, functionName: 'makerBand', args: [account, BigInt(pairId)] }); bandSet = Boolean(b[4]); } catch {}
-      if (!bandSet && pool.mid > 0) {
-        const floor = priceToFraction(pool.mid / POOL_BAND_FACTOR, pool.decimals, qDec);
-        const ceil = priceToFraction(pool.mid * POOL_BAND_FACTOR, pool.decimals, qDec);
-        if (!floor || !ceil) throw Object.assign(new Error('band-price-invalid'), { userMsg: t('pool.hostBadPrice') });
-        tasks.push({ key: 'band', send: () => sendContractTx({ address: CONFIG.settler, abi: settlerBandAbi, functionName: 'setPriceBand', args: [BigInt(pairId), floor.num, floor.den, ceil.num, ceil.den], account, gas: 250000n }) });
-      }
-    }
-
-    if (tasks.length) { prog.style.color = 'var(--muted)'; prog.textContent = t('pool.stSigning'); await runSignQueue(tasks); }
-
-    if (tasks.length) { prog.style.color = 'var(--muted)'; prog.textContent = t('pool.stConfirming'); }
-    for (const task of tasks) {
-      const rc = await pub.waitForTransactionReceipt({ hash: task.hash });
-
-      if (rc.status !== 'success') {
-        obSet(task.key, 'pending');
-        throw Object.assign(new Error('tx-reverted'), { userMsg: t('pool.txReverted').replace('{step}', t(OB_STEPS[task.key].i18n)) });
-      }
-      obSet(task.key, 'done');
-    }
-
-    if (agent && !obExComplete) {
-      obSet('subscribe', 'doing');
-      prog.style.color = 'var(--muted)'; prog.textContent = t('pool.stSubscribing');
-      const mmParams = { priceSource: 'fixed', fixedPrice: pool.mid, levels: 10, halfSpreadBps: 30, rangeWidthBps: 300 };
-      try {
-        await postSubscribe(pairId, mmParams);
-      } catch (e) {
-        prog.textContent = '';
-        err.textContent = t('pool.subFail');
-        try { await loadPairs(); } catch {}
-        renderMyPools();
-        return;
-      }
-      obSet('subscribe', 'done');
-    }
-    prog.style.color = 'var(--buy)'; prog.textContent = t('pool.done');
-    try { await loadPairs(); } catch {}
-    $('poolBaseAmt').value = ''; $('poolQuoteAmt').value = '';
-    poolRenderPreview();
-    renderMyPools();
+    st.style.color = 'var(--buy)'; st.textContent = t(doneKey);
+    await mmcCheck();
   } catch (e) {
-    prog.textContent = '';
-    { const sb = $('poolSignBtn'); if (sb) { sb.hidden = true; sb.onclick = null; } }
-    err.style.color = 'var(--sell)'; err.textContent = txErrMsg(e, t('pool.addFail'));
+    st.textContent = '';
+    err.textContent = txErrMsg(e, t('mmc.authFail'));
+  } finally {
+    _mmcBusy = false;
+    for (const b of ['mmcAuth', 'mmcRevokeBtn', 'mmcCheck']) if ($(b)) $(b).disabled = false;
   }
 }
+function mmcAuthorize() {
+  const err = $('mmcErr'); err.textContent = '';
+  if (!mmcNeedAgent()) { err.textContent = t('mmc.needSigner'); return; }
+  {
+    const lo = mmcNum('mmcLo'), hi = mmcNum('mmcHi');
+    if (!(lo > 0) || !(hi > lo)) { err.textContent = t('mmc.rangeNeed'); return; }
+  }
+  return mmcSend(mmcBuildCalls(), 'mmc.authDone');
+}
+function mmcRevokeAll() { return mmcSend(mmcBuildCalls(true), 'mmc.revokeDone'); }
+
+let _mmcBound = false;
+async function initMMWizard() {
+  if (!_mmcBound) {
+    _mmcBound = true;
+    for (const id of ['mmcMaker', 'mmcSigner', 'mmcBase', 'mmcQuote', 'mmcLo', 'mmcHi', 'mmcDays']) $(id)?.addEventListener('input', () => { $('mmcStatus').hidden = true; mmcRender(); });
+    $('mmcPair')?.addEventListener('change', async () => { $('mmcStatus').hidden = true; await mmcLoadLive(); mmcRender(); });
+    if ($('mmcCheck')) $('mmcCheck').onclick = mmcCheck;
+    if ($('mmcAuth')) $('mmcAuth').onclick = mmcAuthorize;
+    if ($('mmcRevokeBtn')) $('mmcRevokeBtn').onclick = mmcRevokeAll;
+  }
+  const qs = new URLSearchParams(location.search);
+  if ($('mmcMaker')) $('mmcMaker').value = account || '';
+  await mmcLoadPairs(); await mmcLoadLive(); mmcRender();
+}
+
+async function mmxCheckEligible() {
+  const tip = $('mmxModeTip'), btn = $('mmxIssueBtn');
+  const maker = mmxMakerAddr();
+  let ok = false, msg = '';
+  if (!account) msg = t('mmx.needWallet');
+  else if (!isAddr(maker)) msg = t('mmx.badMaker');
+  else if (eqAddr(account, maker)) { ok = true; msg = t('mmx.kSelfOk'); }
+  else {
+    try {
+      const j = await fetch(api(`/mm/onboard-status?maker=${maker}&signer=${account}`)).then((r) => r.json());
+      if (Number(j?.signerExpiry || 0) > Number(j?.now || mmwNow())) { ok = true; msg = t('mmx.kAgentOk').replace('{date}', fmtLocalTs(j.signerExpiry).split(' ')[0]); }
+      else msg = t('mmc.kNo');
+    } catch { msg = t('mmw.stFail'); }
+  }
+  if (tip) { tip.textContent = msg; tip.style.color = ok ? 'var(--buy)' : 'var(--sell)'; }
+  if (btn) btn.disabled = !ok;
+}
+function mmSwitchTab() {}
 
 async function renderMyPools() {
   const list = $('poolMineList'), empty = $('poolMineEmpty');
@@ -4144,7 +6350,7 @@ async function renderMyPools() {
   if (empty) { empty.hidden = false; empty.textContent = t('pool.mineLoading'); }
   list.innerHTML = '';
   let all = [];
-  try { all = await (await fetch(api('/pairs'))).json(); } catch {}
+  try { all = aliasPairs(await (await fetch(api('/pairs'))).json()); } catch {}
   if (!Array.isArray(all)) all = [];
   const qDec = await usdtDecimals();
 
@@ -4157,15 +6363,10 @@ async function renderMyPools() {
   }
 
   const rd = (pid, token, fn) => pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: fn, args: [account, BigInt(pid), token] }).then((x) => Number(x)).catch(() => NaN);
-
-  const [wdDelay] = await Promise.all([
-    pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'withdrawDelay' }).then((x) => Number(x)).catch(() => 0),
-    syncChainClock(),
-  ]);
   const rows = await Promise.all(assets.map(async (as) => {
-    const [a, pw, ul] = await Promise.all([rd(as.pairId, as.addr, 'availableOf'), rd(as.pairId, as.addr, 'pendingWithdraw'), rd(as.pairId, as.addr, 'unlockAt')]);
-    if ([a, pw].some(Number.isNaN)) return null;
-    return { as, avail: a / 10 ** as.dec, pend: [pw / 10 ** as.dec, ul] };
+    const a = await rd(as.pairId, as.addr, 'availableOf');
+    if (Number.isNaN(a)) return null;
+    return { as, avail: a / 10 ** as.dec };
   }));
 
   rows.sort((x, y) => (!x || !y) ? 0 : (Number(x.as.pairId) - Number(y.as.pairId)) || (Number(x.as.isQuote) - Number(y.as.isQuote)));
@@ -4182,9 +6383,7 @@ async function renderMyPools() {
   for (const g of [...byPair.values()].sort((a, b) => Number(a.pairId) - Number(b.pairId))) {
     const base = g.base, quote = g.quote;
     const bAvail = base?.avail || 0, qAvail = quote?.avail || 0;
-    const bPend = base?.pend?.[0] || 0, qPend = quote?.pend?.[0] || 0;
-    const hasPend = bPend > 0 || qPend > 0;
-    if (!(bAvail > 0) && !(qAvail > 0) && !hasPend) continue;
+    if (!(bAvail > 0) && !(qAvail > 0)) continue;
     shown++;
     const bSym = esc(base?.as.sym || g.pairSym), qSym = esc(quote?.as.sym || 'USDT');
     const card = document.createElement('div');
@@ -4192,18 +6391,10 @@ async function renderMyPools() {
     card.dataset.pair = g.pairId;
     if (base) { card.dataset.baseAddr = base.as.addr; card.dataset.baseDec = String(base.as.dec); card.dataset.baseAvail = String(bAvail); card.dataset.baseSym = base.as.sym; }
     if (quote) { card.dataset.quoteAddr = quote.as.addr; card.dataset.quoteDec = String(quote.as.dec); card.dataset.quoteAvail = String(qAvail); card.dataset.quoteSym = quote.as.sym; }
-    card.dataset.basePend = String(bPend); card.dataset.quotePend = String(qPend);
     const head = `<div class="panel-head sub"><span>${bSym} / ${qSym}</span><span class="src">#${esc(g.pairId)}</span></div>`;
     const balRows = `<div class="pool-row"><span>${bSym}</span><span>${fmt(bAvail, 4)}</span></div>
       <div class="pool-row"><span>${qSym}</span><span>${fmt(qAvail, 4)}</span></div>`;
-
-    const pendRow = (amt, sym, ul) => {
-      const times = ul ? `<br><small class="muted">${wdDelay ? `${t('pool.reqAt')} ${fmtLocalTs(ul - wdDelay)} · ` : ''}${t('pool.unlockAt')} ${fmtLocalTs(ul)} · ${esc(unlockLeftText(ul))}</small>` : '';
-      return `<div class="pool-row"><span>${t('pool.cardPending')}</span><span>${fmt(amt, 4)} ${sym}${times}</span></div>`;
-    };
-    const pendLine = hasPend ? `${bPend > 0 ? pendRow(bPend, bSym, base?.pend?.[1] || 0) : ''}${qPend > 0 ? pendRow(qPend, qSym, quote?.pend?.[1] || 0) : ''}
-      <div class="field two"><button class="submit slim" data-act="exec">${t('pool.execBtn')}</button><button class="submit slim ghost" data-act="cancel">${t('pool.cancelBtn')}</button></div>` : '';
-    const removeBox = hasPend ? '' : `<div class="pool-remove"><span>${t('pool.removeLabel')}</span>
+    const removeBox = `<div class="pool-remove"><span>${t('pool.removeLabel')}</span>
         <div class="seg">
           <button data-act="remove" data-pct="25">25%</button>
           <button data-act="remove" data-pct="50">50%</button>
@@ -4215,140 +6406,74 @@ async function renderMyPools() {
         <div class="pool-remove-amt"></div>
         <button class="pool-cta slim" data-act="confirm">${t('pool.removeConfirm')}</button>
       </div>`;
-    card.innerHTML = `${head}${balRows}${removeBox}${pendLine}<div class="pool-host" hidden></div><p class="err pool-card-err"></p>`;
+    const infoLink = `<a class="pool-info-link" data-route href="/info/${esc(pairSlug(g.pairId))}">${esc(t('info.editLink'))}</a>`;
+    card.innerHTML = `${head}${balRows}${removeBox}${infoLink}<p class="err pool-card-err"></p>`;
+    bindRoutes(card);
     list.appendChild(card);
-    poolRenderHost(card, g.pairId, base?.as.dec ?? 18, quote?.as.dec ?? qDec);
   }
-  if (empty) empty.hidden = shown > 0 ? true : (empty.textContent = t('pool.mineEmpty'), false);
+  const dl = await renderDelistedAssets(list, qDec);
+  if (empty) empty.hidden = shown + dl > 0 ? true : (empty.textContent = t('pool.mineEmpty'), false);
 }
 
-function bandToPrice(num, den, baseDec, quoteDec) {
-  if (!den || den === 0n) return null;
-  return Number(num) / Number(den) * 10 ** (baseDec - quoteDec);
-}
-
-const REF_MIN_LEVEL_USDT = 1;
-async function pairRefPrices(pairId) {
-  let book = 0, trade = 0;
-  try {
-    const b = await fetch(`${CONFIG.apiBase}/mixed-book?pairId=${encodeURIComponent(pairId)}`).then((r) => r.json());
-    const solid = (lv) => (lv || []).filter((x) => Number(x.price) > 0 && Number(x.price) * Number(x.qty) >= REF_MIN_LEVEL_USDT);
-    const bid = Number(solid(b?.bids)[0]?.price || 0), ask = Number(solid(b?.asks)[0]?.price || 0);
-    book = bid > 0 && ask > 0 ? (bid + ask) / 2 : (bid || ask || 0);
-  } catch {}
-  try {
-    const tr = await fetch(`${CONFIG.apiBase}/trades?pairId=${encodeURIComponent(pairId)}&limit=21`).then((r) => r.json());
-    const ps = (tr?.trades || []).map((x) => Number(x.price)).filter((x) => x > 0).sort((a, c) => a - c);
-    if (ps.length) trade = ps[Math.floor(ps.length / 2)];
-  } catch {}
-  return { book, trade };
-}
-
-async function pairMidPrice(pairId) { const r = await pairRefPrices(pairId); return r.book || r.trade || 0; }
-
-const PRICE_WARN_RATIO = 1.2;
-function priceDeviationMsg(p, ref) {
-  const far = (r) => r > 0 && (p / r > PRICE_WARN_RATIO || r / p > PRICE_WARN_RATIO);
-  if (!(p > 0)) return '';
-  if (far(ref.book) || far(ref.trade)) return t('pool.priceFar');
-  return '';
-}
-
-async function poolRenderHost(card, pairId, baseDec, quoteDec) {
-  const box = card.querySelector('.pool-host');
-  if (!box || !account || !CONFIG.settler) return;
-  const agent = await fetchBotAgent();
-  if (!agent) return;
-  let exp = 0, band = null;
-  try { exp = Number(await pub.readContract({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'agentExpiry', args: [account, agent] })); } catch {}
-  try { band = await pub.readContract({ address: CONFIG.settler, abi: settlerBandAbi, functionName: 'makerBand', args: [account, BigInt(pairId)] }); } catch {}
-  const nowS = Math.floor(Date.now() / 1000);
-  const authed = exp > nowS;
-  if (!exp && !(band && band[4])) return;
-  const agentTxt = authed ? t('pool.hostOn').replace('{d}', exp >= 2 ** 63 ? '-' : fmtLocalTs(exp)) : (exp ? t('pool.hostExpired') : t('pool.hostOff'));
-  let bandTxt = t('pool.hostBandNone'), outWarn = '';
-  if (band && band[4]) {
-    const lo = band[1] ? bandToPrice(band[0], band[1], baseDec, quoteDec) : null;
-    const hi = band[3] ? bandToPrice(band[2], band[3], baseDec, quoteDec) : null;
-    bandTxt = t('pool.hostBandRange').replace('{lo}', lo ? fmtPx(lo) : '-').replace('{hi}', hi ? fmtPx(hi) : '-');
-    const mid = await pairMidPrice(pairId);
-    if (mid > 0 && ((lo && mid < lo) || (hi && mid > hi))) outWarn = `<p class="pool-hint pool-hint-warn">${esc(t('pool.hostBandOut').replace('{p}', fmtPx(mid)))}</p>`;
+async function renderDelistedAssets(list, qDec) {
+  let dl = [];
+  try { dl = aliasPairs(await (await fetch(api('/delisted-pairs'))).json()); } catch {}
+  if (!Array.isArray(dl) || !dl.length || !account) return 0;
+  let n = 0;
+  for (const p of dl) {
+    const pid = BigInt(p.pairId);
+    const rd = (tok) => pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'availableOf', args: [account, pid, tok] }).catch(() => 0n);
+    const [vb, vq] = await Promise.all([rd(p.base), rd(p.quote)]);
+    let orders = [];
+    try { const j = await (await fetch(api(`/open-orders?pairId=${encodeURIComponent(p.pairId)}`))).json(); orders = (j.orders || []).filter((o) => String(o.owner).toLowerCase() === account.toLowerCase()); } catch {}
+    if (!(vb > 0n) && !(vq > 0n) && !orders.length) continue;
+    n++;
+    const bd = Number(p.baseDecimals ?? 18), qd = Number(p.quoteDecimals ?? qDec);
+    const card = document.createElement('div');
+    card.className = 'pool-card-inner pool-delisted';
+    card.innerHTML = `<div class="panel-head sub"><span>${esc(p.baseSymbol || '?')} / ${esc(p.quoteSymbol || 'USDT')}</span><span class="src">#${esc(p.pairId)} · ${esc(t('dl.tag'))}</span></div>
+      <p class="pool-hint">${esc(t('dl.hint'))}${p.reason ? ' ' + esc(t('dl.reason')) + esc(p.reason) : ''}</p>
+      ${vb > 0n || vq > 0n ? `<div class="pool-row"><span>${esc(t('dl.vault'))}</span><span>${fmt(Number(vb) / 10 ** bd, 4)} ${esc(p.baseSymbol || '')} · ${fmt(Number(vq) / 10 ** qd, 4)} ${esc(p.quoteSymbol || 'USDT')}</span></div>
+        <button class="submit slim" data-dlw="1">${esc(t('dl.withdraw'))}</button>` : ''}
+      ${orders.length ? `<div class="pool-row"><span>${esc(t('dl.orders'))}</span><span>${orders.length}</span></div><button class="submit slim ghost" data-dlc="1">${esc(t('dl.cancel'))}</button>` : ''}
+      <p class="err pool-card-err"></p>`;
+    const err = card.querySelector('.pool-card-err');
+    const run = async (fn) => {
+      if (!wallet) { err.textContent = t('pool.needWallet'); return; }
+      try { err.style.color = 'var(--muted)'; err.textContent = t('pool.hostBusy'); await fn(); renderMyPools(); }
+      catch (x) { err.style.color = 'var(--sell)'; err.textContent = txErrMsg(x, t('pool.opFail')); }
+    };
+    card.querySelector('[data-dlw]')?.addEventListener('click', () => run(async () => {
+      const h = await sendContractTx({ address: CONFIG.vault, abi: vaultAbi, functionName: 'withdraw2', args: [pid, p.base, vb, p.quote, vq], account });
+      await waitOk(h);
+    }));
+    card.querySelector('[data-dlc]')?.addEventListener('click', () => run(async () => {
+      for (const o of orders) { const h = await sendContractTx({ address: CONFIG.book, abi: bookAbi, functionName: 'cancelOrder', args: [BigInt(o.id)], account }); await waitOk(h); }
+    }));
+    list.appendChild(card);
   }
-  card.dataset.baseDec = card.dataset.baseDec || String(baseDec);
-  card.dataset.quoteDecHost = String(quoteDec);
-  box.innerHTML = `<div class="panel-head sub"><span>${esc(t('pool.hostTitle'))}</span></div>
-    <div class="pool-row"><span>${esc(t('pool.hostAgent'))}</span><span>${esc(agentTxt)}</span></div>
-    <div class="pool-row"><span>${esc(t('pool.hostBand'))}</span><span>${esc(bandTxt)}</span></div>
-    ${outWarn}
-    <div class="field two"><button class="submit slim" data-act="reband">${esc(t('pool.hostRebandBtn'))}</button>${authed ? `<button class="submit slim ghost" data-act="revoke">${esc(t('pool.hostRevokeBtn'))}</button>` : ''}</div>`;
-  box.hidden = false;
+  return n;
 }
 
-function poolConfirmPrice(pairId) {
-  return new Promise(async (resolve) => {
-    const ref = await pairRefPrices(pairId);
-    const pre = ref.book || ref.trade || 0;
-    const refTxt = [ref.book > 0 ? t('pool.refBook').replace('{p}', fmtPx(ref.book)) : '', ref.trade > 0 ? t('pool.refTrade').replace('{p}', fmtPx(ref.trade)) : ''].filter(Boolean).join(t('pool.refSep')) || t('pool.refNone');
-    openModal(t('pool.rebandTitle'), `<div class="reband-box">
-      <p class="pool-hint" style="margin-top:0">${esc(t('pool.rebandIntro').replaceAll('{f}', String(POOL_BAND_FACTOR)))}</p>
-      <div class="pool-amt"><div class="pool-amt-head"><span>${esc(t('pool.priceInput'))}</span></div>
-        <div class="pool-amt-body"><input id="rebandPrice" class="pool-amt-input" inputmode="decimal" value="${pre > 0 ? esc(String(Number(pre.toPrecision(8)))) : ''}"><span class="pool-amt-cur">USDT</span></div></div>
-      <p class="pool-hint">${esc(refTxt)}</p>
-      <p class="pool-hint pool-hint-warn" id="rebandWarn" hidden></p>
-      <div class="field two" style="margin-top:12px"><button class="submit slim" id="rebandOk">${esc(t('pool.rebandConfirm'))}</button><button class="submit slim ghost" id="rebandCancel">${esc(t('pool.rebandCancel'))}</button></div></div>`);
-    const inp = $('rebandPrice'), warn = $('rebandWarn');
-    const chk = () => { const m = priceDeviationMsg(Number(inp.value), ref); warn.hidden = !m; warn.textContent = m; };
-    inp.oninput = chk; chk();
+function poolConfirmHost() {
+  return new Promise((resolve) => {
+    const ttl = AGENT_TTL_DAYS > 0 ? t('pool.hostDiscDays').replace('{d}', String(AGENT_TTL_DAYS)) : t('pool.hostDiscForever');
+    const cap = POOL_CAP_ENABLED ? t('pool.hostDiscCapOn').replace('{p}', String(Number(POOL_CAP_BPS) / 100)).replace('{w}', String(Math.round(POOL_CAP_WINDOW / 60))) : t('pool.hostDiscCapOff');
+    const band = POOL_BAND_ON_LIST ? t('pool.hostDiscBandOn').replaceAll('{f}', String(POOL_BAND_FACTOR)) : t('pool.hostDiscBandOff');
+    const row = (k, v, mono) => `<div class="pool-row"><span>${esc(t(k))}</span><span${mono ? ' class="mono"' : ''} style="text-align:right;word-break:break-all">${esc(v)}</span></div>`;
+    openModal(t('pool.hostDiscTitle'), `<div class="reband-box">
+      <p class="pool-hint" style="margin-top:0">${esc(t('pool.hostDiscIntro'))}</p>
+      ${row('pool.hostDiscHost', CONFIG.mmHost, true)}${row('pool.hostDiscScope', t('pool.hostDiscScopeAll'))}${row('pool.hostDiscTtl', ttl)}${row('pool.hostDiscCap', cap)}${row('pool.hostDiscBand', band)}
+      <p class="pool-hint">${esc(t('pool.hostDiscNote'))}</p>
+      <p class="pool-hint pool-hint-warn" id="hostDiscWarn" hidden></p>
+      <label class="pool-hint" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="hostDiscChk"><span>${esc(t('pool.hostDiscCheck'))}</span></label>
+      <div class="field two" style="margin-top:12px"><button class="submit slim" id="hostDiscOk">${esc(t('pool.hostDiscOk'))}</button><button class="submit slim ghost" id="hostDiscCancel">${esc(t('pool.hostDiscCancel'))}</button></div></div>`);
     let done = false;
     const finish = (v) => { if (done) return; done = true; closeModal(); resolve(v); };
-    $('rebandOk').onclick = () => { const v = Number(inp.value); if (!(v > 0)) { warn.hidden = false; warn.textContent = t('pool.priceNeed'); return; } finish(v); };
-    $('rebandCancel').onclick = () => finish(null);
-    const x = $('modalClose'); if (x) { const prev = x.onclick; x.onclick = (e) => { finish(null); if (prev) prev(e); }; }
+    $('hostDiscOk').onclick = () => { if (!$('hostDiscChk').checked) { const w = $('hostDiscWarn'); w.hidden = false; w.textContent = t('pool.hostDiscNeed'); return; } finish(true); };
+    $('hostDiscCancel').onclick = () => finish(false);
+    const x = $('modalClose'); if (x) { const prev = x.onclick; x.onclick = (e) => { finish(false); if (prev) prev(e); }; }
   });
-}
-
-async function poolReband(card) {
-  const err = poolCardErr(card);
-  if (err) { err.style.color = 'var(--sell)'; err.textContent = ''; }
-  if (!account || !wallet) { if (err) err.textContent = t('pool.needWallet'); return; }
-  const pairId = card.dataset.pair;
-  const baseDec = Number(card.dataset.baseDec || 18), quoteDec = Number(card.dataset.quoteDecHost || 18);
-
-  const mid = await poolConfirmPrice(pairId);
-  if (mid === null) { if (err) err.textContent = ''; return; }
-  if (!(mid > 0)) { if (err) err.textContent = t('pool.hostNoMid'); return; }
-  const floor = priceToFraction(mid / POOL_BAND_FACTOR, baseDec, quoteDec);
-  const ceil = priceToFraction(mid * POOL_BAND_FACTOR, baseDec, quoteDec);
-  if (!floor || !ceil) { if (err) err.textContent = t('pool.hostBadPrice'); return; }
-  try {
-    if (err) { err.style.color = 'var(--muted)'; err.textContent = t('pool.hostBusy'); }
-    const hash = await sendContractTx({ address: CONFIG.settler, abi: settlerBandAbi, functionName: 'setPriceBand', args: [BigInt(pairId), floor.num, floor.den, ceil.num, ceil.den], account, gas: 250000n });
-    const rc = await pub.waitForTransactionReceipt({ hash });
-    if (rc.status !== 'success') throw Object.assign(new Error('tx-reverted'), { userMsg: t('pool.rebandReverted') });
-    if (err) { err.style.color = 'var(--buy)'; err.textContent = t('pool.hostRebandOk').replaceAll('{f}', String(POOL_BAND_FACTOR)); }
-    poolRenderHost(card, pairId, baseDec, quoteDec);
-  } catch (e) {
-    if (err) { err.style.color = 'var(--sell)'; err.textContent = txErrMsg(e, t('pool.hostFail')); }
-  }
-}
-
-async function poolRevokeAgent(card) {
-  const err = poolCardErr(card);
-  if (err) { err.style.color = 'var(--sell)'; err.textContent = ''; }
-  if (!account || !wallet) { if (err) err.textContent = t('pool.needWallet'); return; }
-  const agent = await fetchBotAgent();
-  if (!agent) { if (err) err.textContent = t('pool.hostFail'); return; }
-  if (!window.confirm(t('pool.hostRevokeAsk'))) return;
-  try {
-    if (err) { err.style.color = 'var(--muted)'; err.textContent = t('pool.hostBusy'); }
-    const hash = await sendContractTx({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'setAgent', args: [agent, 0n], account, gas: 100000n });
-    await waitOk(hash);
-    if (err) { err.style.color = 'var(--buy)'; err.textContent = t('pool.hostRevokeOk'); }
-
-    renderMyPools();
-  } catch (e) {
-    if (err) { err.style.color = 'var(--sell)'; err.textContent = txErrMsg(e, t('pool.hostFail')); }
-  }
 }
 
 function poolCardErr(card) { return card ? card.querySelector('.pool-card-err') : null; }
@@ -4380,59 +6505,17 @@ async function poolRemovePair(card, pct) {
   const sides = poolCardSides(card);
   try {
     if (err) { err.style.color = 'var(--muted)'; err.textContent = t('pool.removing'); }
+    const amts = [];
     for (const s of sides) {
       const bal = await pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'availableOf', args: [account, BigInt(pairId), s.addr] });
       const amt = (BigInt(bal) * BigInt(pct)) / 100n;
-      if (amt <= 0n) continue;
-      const h = await sendContractTx({ address: CONFIG.vault, abi: vaultAbi, functionName: 'requestWithdraw', args: [BigInt(pairId), s.addr, amt], account });
-      await waitOk(h);
+      if (amt > 0n) amts.push([s.addr, amt]);
     }
+    if (!amts.length) { if (err) { err.style.color = 'var(--sell)'; err.textContent = t('pool.opFail'); } return; }
+    const [a0, a1] = [amts[0], amts[1] || [ZERO_ADDR, 0n]];
+    const h = await sendContractTx({ address: CONFIG.vault, abi: vaultAbi, functionName: 'withdraw2', args: [BigInt(pairId), a0[0], a0[1], a1[0], a1[1]], account });
+    await waitOk(h);
     if (err) { err.style.color = 'var(--buy)'; err.textContent = t('pool.removed'); }
-    renderMyPools();
-  } catch (e) { if (err) { err.style.color = 'var(--sell)'; err.textContent = txErrMsg(e, t('pool.opFail')); } }
-}
-
-async function poolExecPair(card) {
-  const pairId = card.dataset.pair;
-  const err = poolCardErr(card);
-  if (err) { err.style.color = 'var(--sell)'; err.textContent = ''; }
-  if (!account || !wallet || !pairId) { if (err) err.textContent = t('pool.needWallet'); return; }
-  const addrs = [card.dataset.baseAddr, card.dataset.quoteAddr].filter(Boolean);
-  try {
-    let did = false;
-    await syncChainClock();
-    for (const addr of addrs) {
-      const [pend, unlock] = await Promise.all([
-        pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'pendingWithdraw', args: [account, BigInt(pairId), addr] }),
-        pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'unlockAt', args: [account, BigInt(pairId), addr] }),
-      ]);
-      if (!(Number(pend) > 0)) continue;
-
-      if (Number(unlock) > chainNow()) { if (err) { err.style.color = 'var(--sell)'; err.textContent = t('pool.notUnlocked') + ' ' + fmtLocalTs(Number(unlock)) + t('punct.comma') + unlockLeftText(Number(unlock)); } return; }
-      const h = await sendContractTx({ address: CONFIG.vault, abi: vaultAbi, functionName: 'executeWithdraw', args: [BigInt(pairId), addr], account });
-      await waitOk(h);
-      did = true;
-    }
-    if (!did) { if (err) err.textContent = t('pool.noPending'); return; }
-    if (err) { err.style.color = 'var(--buy)'; err.textContent = t('pool.execOk'); }
-    renderMyPools();
-  } catch (e) { if (err) { err.style.color = 'var(--sell)'; err.textContent = txErrMsg(e, t('pool.opFail')); } }
-}
-
-async function poolCancelPair(card) {
-  const pairId = card.dataset.pair;
-  const err = poolCardErr(card);
-  if (err) { err.style.color = 'var(--sell)'; err.textContent = ''; }
-  if (!account || !wallet || !pairId) { if (err) err.textContent = t('pool.needWallet'); return; }
-  const addrs = [card.dataset.baseAddr, card.dataset.quoteAddr].filter(Boolean);
-  try {
-    for (const addr of addrs) {
-      const pend = await pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'pendingWithdraw', args: [account, BigInt(pairId), addr] });
-      if (!(Number(pend) > 0)) continue;
-      const h = await sendContractTx({ address: CONFIG.vault, abi: vaultAbi, functionName: 'cancelWithdraw', args: [BigInt(pairId), addr], account });
-      await waitOk(h);
-    }
-    if (err) { err.style.color = 'var(--buy)'; err.textContent = t('pool.cancelOk'); }
     renderMyPools();
   } catch (e) { if (err) { err.style.color = 'var(--sell)'; err.textContent = txErrMsg(e, t('pool.opFail')); } }
 }
@@ -4521,7 +6604,7 @@ function bind() {
     b.onclick = () => {
       chartMode = b.dataset.cmode;
       for (const x of document.querySelectorAll('#chTabs button')) x.classList.toggle('on', x === b);
-      drawChart();
+      refreshLwChart();
     };
   }
 
@@ -4560,9 +6643,9 @@ function bind() {
 
   for (const b of document.querySelectorAll('#chTf button')) {
     b.onclick = () => {
-      chartBucket = Number(b.dataset.tf) || 120;
+      lwTfSec = Number(b.dataset.tf) || 900;
       for (const x of document.querySelectorAll('#chTf button')) x.classList.toggle('on', x === b);
-      if (curPair) refreshCandles();
+      if (curPair) refreshLwChart();
     };
   }
 
@@ -4591,17 +6674,25 @@ function bind() {
   if ($('bindBtn')) $('bindBtn').onclick = bindReferrer;
   if ($('claimBtn')) $('claimBtn').onclick = claimRebate;
 
-  for (const b of document.querySelectorAll('.pool-tab')) b.onclick = () => setPoolTab(b.dataset.pooltab);
-  if ($('poolDetectBtn')) $('poolDetectBtn').onclick = poolDetect;
-  if ($('poolToken')) $('poolToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); poolDetect(); } });
-
-  const poolAmtClean = (el) => { const v = el.value.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'); if (v !== el.value) el.value = v; };
-  if ($('poolBaseAmt')) $('poolBaseAmt').addEventListener('input', (e) => { poolAmtClean(e.target); poolRecalc('base'); poolRenderPreview(); });
-
-  if ($('poolQuoteAmt')) $('poolQuoteAmt').addEventListener('input', (e) => { poolAmtClean(e.target); poolRecalc('quote'); poolRenderPreview(); });
-  if ($('poolAddBtn')) $('poolAddBtn').onclick = async () => {
-    try { await poolAddLiquidity(); } finally { const ab = $('poolAddBtn'); if (ab) ab.hidden = false; }
+  for (const b of document.querySelectorAll('.pc-tab')) b.onclick = () => setPoolTab(b.dataset.pctab);
+  if ($('poolDetectBtn')) $('poolDetectBtn').onclick = lsDetect;
+  if ($('lsSubmit')) $('lsSubmit').onclick = lsSubmit;
+  if ($('lsPriceEdit')) $('lsPriceEdit').onclick = () => { $('lsPriceFixed').classList.add('hide'); $('lsPriceEditBox').classList.remove('hide'); $('lsPrice').focus(); };
+  if ($('lsLogoUp')) $('lsLogoUp').onclick = () => $('lsLogoFile').click();
+  if ($('lsLogoFile')) $('lsLogoFile').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+    const btn = $('lsLogoUp'), prev = btn.textContent; btn.disabled = true; btn.textContent = t('info.logoUploading');
+    try { const url = await uploadLogoFile(f); $('lsLogo').value = url; $('lsLogoPrev').src = url; $('lsLogoImg').src = url; $('lsLogoNote').textContent = t('pc.logoMine'); }
+    catch (x) { $('lsErr').textContent = x?.userMsg || t('info.logoUploadFail'); }
+    finally { btn.disabled = false; btn.textContent = prev; }
   };
+  if ($('poolMyTokBtn')) $('poolMyTokBtn').addEventListener('click', (e) => { e.stopPropagation(); poolOpenMyTokens(); });
+  if ($('poolMyTokList')) $('poolMyTokList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tok]'); if (!b) return;
+    $('poolToken').value = b.dataset.tok; $('poolMyTokList').classList.add('hide'); lsDetect();
+  });
+  document.addEventListener('click', (e) => { const l = $('poolMyTokList'); if (l && !l.contains(e.target)) l.classList.add('hide'); });
+  if ($('poolToken')) $('poolToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lsDetect(); } });
   if ($('poolMineList')) $('poolMineList').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-act]');
     if (!b) return;
@@ -4609,18 +6700,20 @@ function bind() {
     if (!card) return;
     if (b.dataset.act === 'remove') { const pct = Number(b.dataset.pct || 0); if (pct > 0) poolRemovePreview(card, pct); }
     else if (b.dataset.act === 'confirm') { const pct = Number(card.dataset.pct || 0); if (pct > 0) poolRemovePair(card, pct); }
-    else if (b.dataset.act === 'exec') poolExecPair(card);
-    else if (b.dataset.act === 'cancel') poolCancelPair(card);
-    else if (b.dataset.act === 'reband') poolReband(card);
-    else if (b.dataset.act === 'revoke') poolRevokeAgent(card);
   });
 
   if ($('mmxConnectBtn')) $('mmxConnectBtn').onclick = connectWallet;
-  if ($('mmxMaker')) $('mmxMaker').addEventListener('input', () => { mmxDetectVault(); mmxLoadStatus(); });
-  if ($('mmxMyIpBtn')) $('mmxMyIpBtn').onclick = mmxFillMyIp;
+  if ($('mmcMaker')) $('mmcMaker').addEventListener('input', () => { mmxShowMaker(); mmxDetectVault(); mmxLoadStatus(); mmxCheckEligible(); });
+  for (const b of document.querySelectorAll('[data-kmode]')) b.onclick = () => { mmxKeyMode = b.dataset.kmode; mmxCheckEligible(); };
+  if ($('mmxGoAuth')) $('mmxGoAuth').onclick = () => mmSwitchTab('onboard');
+  if ($('mmxMyIpBtn')) $('mmxMyIpBtn').onclick = () => mmxFillMyIp('mmxIps');
   if ($('mmxIssueBtn')) $('mmxIssueBtn').onclick = mmxIssue;
-  if ($('mmxUpdateIpBtn')) $('mmxUpdateIpBtn').onclick = mmxUpdateIps;
-  if ($('mmxKeyCopy')) $('mmxKeyCopy').onclick = () => { const v = $('mmxKeyValue').textContent || ''; if (v && navigator.clipboard) navigator.clipboard.writeText(v); };
+  for (const b of document.querySelectorAll('.mk-tab[data-mktab]')) b.onclick = () => mkSetTab(b.dataset.mktab);
+  if ($('mkConnectBtn')) $('mkConnectBtn').onclick = connectWallet;
+  if ($('mkGoCreate')) $('mkGoCreate').onclick = () => mkSetTab('create');
+  if ($('mkMyIpBtn')) $('mkMyIpBtn').onclick = () => mmxFillMyIp('mkIps');
+  if ($('mkSaveBtn')) $('mkSaveBtn').onclick = mkSave;
+  if ($('mkCancelBtn')) $('mkCancelBtn').onclick = () => { $('mkEdit').classList.add('hide'); mkMsg(''); };
 
   $('connect').onclick = connectWallet;
   $('pairSel').onchange = (e) => selectPair(e.target.value);
@@ -4643,6 +6736,7 @@ function bind() {
 
       if (lastBal.pairId === curPair?.pairId && $('avail')) $('avail').textContent = side === 'buy' ? `${fmt(lastBal.quote, 2)} ${curPair.quoteSymbol || 'USDT'}` : `${fmt(lastBal.base, 4)} ${curPair.baseSymbol || ''}`;
       prefillPrice();
+      if (orderType === 'market' && Number($('total').value) > 0) recalcQtyFromTotal();
       updateSummary();
       refreshBalances();
     };
@@ -4671,13 +6765,10 @@ function bind() {
     };
   }
 
-  const numClean = (el) => { const v = el.value.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'); if (v !== el.value) el.value = v; };
-
-  const clampDec = (el, max) => { const m = el.value.match(/^(\d*)\.(\d*)$/); if (m && m[2].length > max) el.value = max > 0 ? m[1] + '.' + m[2].slice(0, max) : m[1]; };
   const tickDec = () => { const tk = Number(curPair?.tick); return tk > 0 ? Math.min(18, Math.max(0, Math.ceil(-Math.log10(tk) - 1e-9))) : 8; };
-  $('price').oninput = (e) => { numClean(e.target); clampDec(e.target, tickDec()); setErr(''); recalcTotalFromQty(); };
-  $('qty').oninput = (e) => { numClean(e.target); clampDec(e.target, Math.min(18, decimalsBase ?? 18)); setErr(''); recalcTotalFromQty(); };
-  if ($('total')) $('total').oninput = (e) => { numClean(e.target); clampDec(e.target, Math.min(18, decimalsQuote ?? 18)); setErr(''); recalcQtyFromTotal(); };
+  $('price').oninput = (e) => { setErr(cleanNumInput(e.target, tickDec())); recalcTotalFromQty(); };
+  $('qty').oninput = (e) => { setErr(cleanNumInput(e.target, Math.min(18, decimalsBase ?? 18))); recalcTotalFromQty(); };
+  if ($('total')) $('total').oninput = (e) => { setErr(cleanNumInput(e.target, Math.min(18, decimalsQuote ?? 18))); recalcQtyFromTotal(); };
 
   for (const id of ['asks', 'bids']) {
     const el = $(id);
@@ -4698,6 +6789,8 @@ function bind() {
       if (priceField) priceField.hidden = orderType === 'market';
       if (orderType === 'market') { if ($('price')) $('price').value = ''; }
       else prefillPrice();
+      if (orderType === 'market' && Number($('total').value) > 0) recalcQtyFromTotal();
+      else if (orderType === 'market') recalcTotalFromQty();
       updateSummary();
     };
   }
@@ -4747,7 +6840,18 @@ function bind() {
   for (const b of document.querySelectorAll('#ppDims button')) b.onclick = (e) => { e.stopPropagation(); ppDim = b.dataset.ppdim; renderTradePicker($('tradePairSearch')?.value || ''); };
   if ($('ppClose')) $('ppClose').onclick = (e) => { e.stopPropagation(); closeTradePicker(); };
 
-  if ($('sumToggle')) $('sumToggle').onclick = () => $('sumCard')?.classList.toggle('closed');
+  {
+    const btn = $('sumMore'), wrap = $('sumWrap');
+    const setMore = (open) => {
+      if (!btn || !wrap) return;
+      wrap.classList.toggle('more-open', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const lbl = btn.querySelector('span'); if (lbl) { lbl.dataset.i18n = open ? 'order.lessDetails' : 'order.moreDetails'; lbl.textContent = t(lbl.dataset.i18n); }
+    };
+    let open0 = false; try { open0 = localStorage.getItem('sordex.sumMore') === '1'; } catch {}
+    setMore(open0);
+    if (btn) btn.onclick = () => { const o = !wrap.classList.contains('more-open'); setMore(o); try { localStorage.setItem('sordex.sumMore', o ? '1' : '0'); } catch {} };
+  }
 
   const placeSummary = () => {
     const w = $('sumWrap'); if (!w) return;
@@ -4758,6 +6862,8 @@ function bind() {
   };
   placeSummary();
   window.matchMedia && window.matchMedia('(max-width:640px)').addEventListener('change', () => { placeSummary(); renderOrders(); requestAnimationFrame(() => drawChart()); });
+
+  document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('[data-soon]'); if (!a) return; e.preventDefault(); toast(t('soon.toast'), 'info', 2200); });
 
   if ($('modalClose')) $('modalClose').onclick = closeModal;
   if ($('modalScrim')) $('modalScrim').onclick = closeModal;
@@ -4888,6 +6994,7 @@ function bind() {
     if (await copyText(account || '')) toast(t('wallet.copied'), 'ok', 1600);
   };
   if ($('wmDisconnect')) $('wmDisconnect').onclick = () => disconnectWallet();
+  if ($('wmSwitch')) $('wmSwitch').onclick = () => { closeWalletMenu(); openWalletPicker(); };
 
   for (const b of document.querySelectorAll('[data-pxstep]')) {
     b.onclick = () => {
@@ -4924,6 +7031,7 @@ function setQtyUnit() {
 }
 
 async function boot() {
+  await Promise.race([loadWebParams(), new Promise((r) => setTimeout(r, 800))]);
   bind();
   applyColors();
   applyTheme();
@@ -4943,8 +7051,19 @@ async function boot() {
   router();
 
   let lastRefreshAt = 0, liveOk = false, liveWs = null, liveRetry = 0, lastLiveMsg = 0, liveDebounce = null;
+
+  let acctAt = 0, acctTimer = null;
+  const refreshAccountData = () => {
+    if (!account || !['trade', 'token', 'account'].includes(view)) return;
+    const wait = 2000 - (Date.now() - acctAt);
+    if (wait > 0) { if (!acctTimer) acctTimer = setTimeout(() => { acctTimer = null; refreshAccountData(); }, wait); return; }
+    acctAt = Date.now();
+    refreshOrders().then(() => { if (view === 'account') renderAcctOrders(); }).catch(() => {});
+    refreshBalances().catch(() => {});
+  };
   const refreshView = () => {
     lastRefreshAt = Date.now();
+    refreshAccountData();
     if (view === 'trade') { refreshBook(); refreshTrades(); refreshCandles(); }
     else if (view === 'token') {
       refreshBook(); refreshTrades();
@@ -4979,6 +7098,16 @@ async function boot() {
   }
   connectLive();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshView(); });
+
+  let balFocusAt = 0;
+  const refreshOnReturn = () => {
+    if (document.hidden || !account || Date.now() - balFocusAt < 2000) return;
+    balFocusAt = Date.now();
+    refreshBalances().catch(() => {});
+    if (view === 'swap') refreshSwapBal(true);
+  };
+  window.addEventListener('focus', refreshOnReturn);
+  document.addEventListener('visibilitychange', refreshOnReturn);
   setInterval(() => {
     if (document.hidden) return;
 
@@ -4987,10 +7116,7 @@ async function boot() {
     if (Date.now() - lastRefreshAt >= every - 500) refreshView();
   }, 3000);
 
-  if (window.ethereum) {
-    const accts = await window.ethereum.request({ method: 'eth_accounts' }).catch(() => []);
-    if (accts.length) await connectWallet();
-  }
+  await restoreWallet();
 }
 
 boot();

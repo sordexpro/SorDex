@@ -1,24 +1,54 @@
-# SorDex Frontend
+# SorDex
 
-The web frontend of [SorDex](https://sordexpro.com), a non-custodial spot order-book DEX on BNB Chain.
+[SorDex](https://sordex.io) is a non-custodial spot order-book DEX built on **BNB Smart Chain (BSC)**. This repository contains the web frontend, the public contract addresses and the market-maker integration guide.
 
 Orders lock assets in the on-chain order book, and every fill settles atomically back to the trader's wallet. The platform never holds user funds: every transaction is built in the browser and signed by the user's own wallet.
 
 [中文说明](#中文说明)
 
+## Technology Stack
+
+- **Blockchain**: BNB Smart Chain mainnet
+- **Smart contracts**: Solidity 0.8.24, built and tested with Foundry, OpenZeppelin libraries (`Ownable2Step`, `ReentrancyGuard`, EIP-712)
+- **Frontend**: plain HTML, CSS and JavaScript (ES modules), no framework and no build step; [viem](https://viem.sh) for wallet and contract calls, shipped as a pre-bundled browser module (`public/viem.js`)
+- **Backend** (not in this repository): Node.js and PostgreSQL, serving the API, the signed-quote pool and the matching keeper
+
+## Supported Networks
+
+| Network | Chain ID | Status |
+|---|---|---|
+| BNB Smart Chain Mainnet | 56 | Live |
+
+SorDex is deployed on BNB Smart Chain only. There is no testnet or other EVM deployment at the moment.
+
+## Contract Addresses
+
+BNB Smart Chain mainnet (chain ID 56). All contracts are verified on BscScan, and the same addresses are in `public/config.js`.
+
+| Contract | Role | Address |
+|---|---|---|
+| SorDexExchange | Locked-order book, matching and settlement. Token allowances go here | [0xE8aF8F4A1c5d453B03E9135C4Be880C736B3792C](https://bscscan.com/address/0xE8aF8F4A1c5d453B03E9135C4Be880C736B3792C#code) |
+| QuoteGuard | Signed-quote cancellation, signing agents, price ranges, custody mode | [0x5b3E3a2549992eC0DE03564aDdd2033896b66291](https://bscscan.com/address/0x5b3E3a2549992eC0DE03564aDdd2033896b66291#code) |
+| ListingRegistry | Pair listing, fees and token metadata | [0x0A9BE6D46B6d0D348A0919696B5a1E03440f5caF](https://bscscan.com/address/0x0A9BE6D46B6d0D348A0919696B5a1E03440f5caF#code) |
+| MMCollateralVault | Market-maker collateral vault | [0x7D418e10FA4121d95bf778d6ea6D2De69a46f7bC](https://bscscan.com/address/0x7D418e10FA4121d95bf778d6ea6D2De69a46f7bC#code) |
+| MarketMakerRegistry | Market-maker registration | [0xF7560A4DC7f3F9043Ebb3Dfd776D3bD96e104399](https://bscscan.com/address/0xF7560A4DC7f3F9043Ebb3Dfd776D3bD96e104399#code) |
+| FeeVault | Protocol fee collection and split | [0x62998B9c94Fc503DcfCf52e100bd717AB441Ac64](https://bscscan.com/address/0x62998B9c94Fc503DcfCf52e100bd717AB441Ac64#code) |
+| ReferralRegistry | Referral relationships | [0x8d1bBdA93Fb19877122030FdD7bdDBA28e799AdB](https://bscscan.com/address/0x8d1bBdA93Fb19877122030FdD7bdDBA28e799AdB#code) |
+| USDT | Quote token (BSC-USD) | [0x55d398326f99059fF775485246999027B3197955](https://bscscan.com/address/0x55d398326f99059fF775485246999027B3197955) |
+
+Governance: all six SorDex contracts are owned by one Safe multisig, [0x62Ef8fccA1C11da70DD1C4F5a6b7878fbBB5Be24](https://bscscan.com/address/0x62Ef8fccA1C11da70DD1C4F5a6b7878fbBB5Be24) (3 of 4 signers).
+
 ## Features
 
 - Spot trading with limit and market orders against the on-chain order book and signed market-maker quotes
+- Non-custodial by design: orders lock funds in the contract, and fills settle atomically to the wallet
 - Quick Trade (swap) with a minimum-received guarantee
-- Token listing and liquidity provision (`/pool`)
-- Market-maker onboarding and API documentation (`/api.html`)
+- Token listing for project teams, including hosted market making with per-pair strategies and budgets
+- Market makers keep funds in their own address and quote through the API; the signing key can never withdraw (see the integration guide)
+- Fee-on-transfer token support, with the tax shown before you trade
+- Safety controls: a timelock on sensitive parameter changes (48 hours for fund-related, 3 days for address changes, 1 hour for other settings), an immediate pause for emergencies, and a hard cap on protocol fees
 - Account overview: balances, open orders, fill history, PnL
 - English and Chinese; dark and light themes
-- Fee-on-transfer token support, with the tax shown before you trade
-
-## Tech stack
-
-Plain HTML, CSS and JavaScript (ES modules). There is no framework and no build step. [viem](https://viem.sh) handles wallet and contract interaction and is shipped as a pre-bundled browser module (`public/viem.js`).
 
 ## Project structure
 
@@ -47,7 +77,7 @@ cd SorDex
 npm run dev
 ```
 
-Open http://localhost:8080. The dev server serves `public/` and proxies `/api`, `/ws` and `/rpc` to the production backend at https://sordexpro.com. To use another backend, set `UPSTREAM`:
+Open http://localhost:8080. The dev server serves `public/` and proxies `/api`, `/ws` and `/rpc` to the production backend at https://sordex.io. To use another backend, set `UPSTREAM`:
 
 ```bash
 UPSTREAM=https://your-backend.example PORT=3000 npm run dev
@@ -64,23 +94,6 @@ Any static web server works in production, as long as:
 npm install
 npm run build:viem
 ```
-
-## Smart contracts
-
-All contracts are deployed on BNB Chain mainnet and verified on BscScan. Their addresses are in `public/config.js`.
-
-| Contract | Address |
-|---|---|
-| SettlementOrderBook | [0x3beCfBF418b46712A10a26212255B01823B81505](https://bscscan.com/address/0x3beCfBF418b46712A10a26212255B01823B81505#code) |
-| ListingRegistry | [0xBCb5f317FDeEeC3D5A98a98A99d6d60E849EA477](https://bscscan.com/address/0xBCb5f317FDeEeC3D5A98a98A99d6d60E849EA477#code) |
-| SignedQuoteSettler | [0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d](https://bscscan.com/address/0xD5D43Ea31dEaFaeD32127516A1a2c381a0ef2f1d#code) |
-| MixedTakeRouter | [0xf8Bd78ed7622Bb3976BebB03D99eA5AAff71022D](https://bscscan.com/address/0xf8Bd78ed7622Bb3976BebB03D99eA5AAff71022D#code) |
-| MMCollateralVault | [0x269d78A4E302A5E78Fdb6681D9D4fF002e86E63b](https://bscscan.com/address/0x269d78A4E302A5E78Fdb6681D9D4fF002e86E63b#code) |
-| FeeVault | [0x2b0934913FEF658F0628F004Ff5451aF2b8C21e6](https://bscscan.com/address/0x2b0934913FEF658F0628F004Ff5451aF2b8C21e6#code) |
-| MarketMakerRegistry | [0xBFF929d9acFA13eCd81812a98dFa946c6a37A94B](https://bscscan.com/address/0xBFF929d9acFA13eCd81812a98dFa946c6a37A94B#code) |
-| ReferralRegistry | [0xef80E6087E8cB8058014635f3e1aDd2EF18347dd](https://bscscan.com/address/0xef80E6087E8cB8058014635f3e1aDd2EF18347dd#code) |
-
-Contract ownership is held by a 3-of-4 Safe multisig, and sensitive parameter changes go through an 8-day timelock.
 
 ## Market makers
 
@@ -104,7 +117,7 @@ The SorDex name, the SORDEX logo (`public/logo.png`, `public/logo-dark.png`) and
 
 ## 中文说明
 
-SorDex 是 BNB Chain 上的非托管现货订单簿 DEX，本仓库是它的网页前端。
+SorDex 是 BNB Smart Chain（BSC）上的非托管现货订单簿 DEX，本仓库包含网页前端、公开的合约地址和做市商接入文档。
 
 挂单时资产锁在链上订单簿里，每笔成交都原子结算回用户钱包。平台从不持有用户资金，所有交易都在浏览器里生成，由用户自己的钱包签名。
 
@@ -116,7 +129,9 @@ cd SorDex
 npm run dev
 ```
 
-然后打开 http://localhost:8080。开发服务器默认把 `/api`、`/ws`、`/rpc` 转发到 https://sordexpro.com；要换成别的后端，设置 `UPSTREAM` 环境变量。
+然后打开 http://localhost:8080。开发服务器默认把 `/api`、`/ws`、`/rpc` 转发到 https://sordex.io；要换成别的后端，设置 `UPSTREAM` 环境变量。
+
+**合约地址**：BSC 主网（链 ID 56），全部已在 BscScan 验证，地址见上方表格和 `public/config.js`。所有合约的所有者是同一个 Safe 多签（3/4）。敏感参数修改有时间锁：和资金有关 48 小时，修改地址 3 天，其他配置 1 小时。
 
 **许可证**：代码采用 GPL-3.0。SorDex 名称和 SORDEX Logo 不在许可范围内，不得用于标识分叉或衍生产品。
 

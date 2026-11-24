@@ -12,8 +12,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Roboto+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="/app.css?v=20261117t1">
-<link rel="stylesheet" href="/v2.css?v=20261117t1">
+<link rel="stylesheet" href="/app.css?v=20261118c1">
+<link rel="stylesheet" href="/v2.css?v=20261120w1">
 </head>
 <body>
 
@@ -26,6 +26,8 @@
     <a href="/swap" data-route data-view="swap" data-i18n="nav.swap">快捷交易</a>
     <a href="/pool" data-route data-view="pool" data-i18n="nav.pool">流动性</a>
     <a href="/mm" data-route data-view="mm" data-i18n="nav.mmpro">做市商</a>
+    <a href="#" data-soon data-i18n="nav.futures">合约</a>
+    <a href="#" data-soon data-i18n="nav.launchpad">发射台</a>
   </nav>
   <div class="top-right">
     <div class="searchwrap">
@@ -52,7 +54,7 @@
   </div>
   <div class="dw-body">
     <button class="dw-connect" id="dwConnect" data-i18n="wallet.connect">连接钱包</button>
-    <nav class="dw-menu" id="dwMenu"><a href="/" data-route data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/></svg><span data-i18n="nav.home">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/markets" data-route data-view="markets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V9"/><path d="M12 20V4"/><path d="M19 20v-7"/></svg><span data-i18n="nav.markets">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/trade" data-route data-view="trade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/></svg><span data-i18n="nav.trade">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/swap" data-route data-view="swap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 4 14h7l-1 7 9-11h-7l1-7Z"/></svg><span data-i18n="nav.swap">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/pool" data-route data-view="pool"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span data-i18n="nav.poolList">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/mm" data-route data-view="mm" data-mmkey><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5"/></svg><span data-i18n="nav.mmKey">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/account" data-route data-view="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="13" rx="2.5"/><path d="M3.5 10h17"/><path d="M15.5 14.5h2"/></svg><span data-i18n="nav.account">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a class="dw-ext" href="/api.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5h5v5M19 5l-8 8M19 13v6H5V5h6"/></svg><span data-i18n="nav.apiDocs">API 文档</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5h5v5M19 5l-8 8M19 13v6H5V5h6"/></svg></a></nav>
+    <nav class="dw-menu" id="dwMenu"><a href="/" data-route data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/></svg><span data-i18n="nav.home">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/markets" data-route data-view="markets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V9"/><path d="M12 20V4"/><path d="M19 20v-7"/></svg><span data-i18n="nav.markets">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/trade" data-route data-view="trade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3.5-3.5"/><path d="M20 16H7l3.5 3.5"/></svg><span data-i18n="nav.trade">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/swap" data-route data-view="swap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 4 14h7l-1 7 9-11h-7l1-7Z"/></svg><span data-i18n="nav.swap">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/pool" data-route data-view="pool"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span data-i18n="nav.poolList">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/mm" data-route data-view="mm" data-mmkey><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5"/></svg><span data-i18n="nav.mmKey">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="#" data-soon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-5 4 4 7-8"/><path d="M15 8h5v5"/></svg><span data-i18n="nav.futures">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="#" data-soon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 5.5 5 9.5V16H7v-3.5C7 8.5 9 5 12 3Z"/><path d="M9.5 16l-1.5 4M14.5 16l1.5 4"/><circle cx="12" cy="10" r="1.6"/></svg><span data-i18n="nav.launchpad">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a href="/account" data-route data-view="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="13" rx="2.5"/><path d="M3.5 10h17"/><path d="M15.5 14.5h2"/></svg><span data-i18n="nav.account">-</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a><a class="dw-ext" href="/api.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5h5v5M19 5l-8 8M19 13v6H5V5h6"/></svg><span data-i18n="nav.apiDocs">API 文档</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5h5v5M19 5l-8 8M19 13v6H5V5h6"/></svg></a></nav>
     <div class="dw-lang">
       <span class="dw-lang-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg><span data-i18n="acct.colors">涨跌颜色</span></span>
       <div class="seg-mini dw-seg" id="colorSeg"><button data-colors="green-up" data-i18n="acct.greenUpS">绿涨</button><button data-colors="red-up" data-i18n="acct.redUpS">红涨</button></div>
@@ -153,6 +155,7 @@
 </main>
 
 <main id="viewTrade" class="t-view" hidden>
+  <div id="tradeNotice" class="trade-notice" hidden></div>
 
   <section class="t-bar">
     <div class="t-pair" id="tkId">
@@ -206,18 +209,18 @@
       </div>
       <span class="t-hdiv"></span>
       <div class="t-tf" id="chTf">
-        <button data-tf="20">1m</button>
-        <button data-tf="60" class="t-tf-5m">5m</button>
-        <button class="on" data-tf="120">15m</button>
-        <button data-tf="480">1H</button>
-        <button data-tf="1920">4H</button>
-        <button data-tf="11520">1D</button>
+        <button data-tf="60">1m</button>
+        <button data-tf="300" class="t-tf-5m">5m</button>
+        <button class="on" data-tf="900">15m</button>
+        <button data-tf="3600">1H</button>
+        <button data-tf="14400">4H</button>
+        <button data-tf="86400">1D</button>
       </div>
       <span class="t-sp"></span>
       <span class="t-fills" id="chartSrc"><i></i><span data-i18n="chart.src">链上成交</span></span>
       <select id="pairSel" class="hide"></select>
     </div>
-    <div class="t-plot"><canvas id="chart"></canvas></div>
+    <div class="t-plot"><div id="lwChart" class="lw-chart"></div><canvas id="chart"></canvas></div>
     <div class="legend" id="chartLegend"></div>
   </section>
 
@@ -283,26 +286,32 @@
     <div class="t-div"></div>
 
     <div class="t-sumwrap" id="sumWrap">
-      <dl class="t-sum">
+
+      <dl class="t-sum" id="sumMain">
         <div><dt data-i18n="order.youPay">你将付出</dt><dd id="youPay">-</dd></div>
         <div><dt data-i18n="order.youGet">你将到手</dt><dd id="youGet">-</dd></div>
-        <div><dt data-i18n="order.notional">成交额</dt><dd id="notional">-</dd></div>
-        <div><dt data-i18n="order.fee">协议手续费</dt><dd id="feeView">-</dd></div>
         <div><dt data-i18n="order.available">可用余额</dt><dd id="avail">-</dd></div>
-        <div><dt data-i18n="order.locked">挂单锁定</dt><dd id="locked">-</dd></div>
-        <div><dt data-i18n="order.tax">项目方税</dt><dd id="taxView">-</dd></div>
       </dl>
       <p class="crosshint" id="crossHint"></p>
       <p class="crosshint sdxwarn" id="sdxWarn" hidden></p>
+      <button class="t-more" id="sumMore" type="button" aria-expanded="false"><span data-i18n="order.moreDetails">更多明细</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="t-more-body" id="sumMoreBody">
+      <dl class="t-sum" id="sumExtra">
+        <div><dt data-i18n="order.notional">成交额</dt><dd id="notional">-</dd></div>
+        <div><dt data-i18n="order.fee">协议手续费</dt><dd id="feeView">-</dd></div>
+        <div><dt data-i18n="order.locked">挂单锁定</dt><dd id="locked">-</dd></div>
+        <div id="taxRow"><dt data-i18n="order.tax">项目方税</dt><dd id="taxView">-</dd></div>
+      </dl>
       <p class="estnote" id="estNote"></p>
       <div class="t-gas"><span class="t-gas-i"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></span><span class="t-gas-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><span data-i18n="order.gasNote">挂单、撤单、改价都需要你支付链上手续费（gas）。平台不代付。</span></div>
+      </div>
     </div>
     <button class="t-submit" id="submit" data-i18n="order.submitBuy">买入</button>
     <p class="err" id="err"></p>
   </section>
 
   <section class="t-card t-sumcard" id="sumCard">
-    <button class="t-sumhead" id="sumToggle" type="button"><span data-i18n="order.summary">订单摘要</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="t-sumhead"><span data-i18n="order.summary">订单摘要</span></div>
     <div id="sumSlot"></div>
   </section>
 
@@ -363,7 +372,7 @@
 
       <div class="swap-field">
         <div class="swap-field-top"><span data-i18n="swap.youPay">支付</span><span class="swap-top-right"><span class="swap-bal" id="swapPayBal"></span><span class="swap-tok" id="swapPayLabel">USDT</span></span></div>
-        <input id="swapPay" type="number" inputmode="decimal" placeholder="0.0" min="0" step="any" autocomplete="off">
+        <input id="swapPay" inputmode="decimal" placeholder="0.0" autocomplete="off">
       </div>
 
       <div class="swap-flip-row">
@@ -478,6 +487,11 @@
       <div class="pd-links" id="tkLinks"></div>
     </section>
   </div>
+  <section class="pd-card pd-about" id="tkAbout">
+    <div class="pd-tr-head"><h3 class="pd-ttl2" data-i18n="info.section">币种资料</h3><a class="pd-about-edit" id="tkAboutEdit" data-route href="#" hidden data-i18n="info.edit">编辑资料</a></div>
+    <p class="pd-about-desc" id="tkAboutDesc"></p>
+    <div class="pd-links" id="tkAboutLinks"></div>
+  </section>
   <section class="pd-card pd-trades">
     <div class="pd-tr-head"><h3 class="pd-ttl2" data-i18n="tab.trades">最近成交</h3></div>
     <table class="pd-table">
@@ -490,146 +504,263 @@
   </section>
 </main>
 
+<main class="view info-view" id="viewInfo" hidden>
+  <a class="pd-back" id="infoBack" data-route href="/markets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span data-i18n="info.back">币种详情</span></a>
+  <section class="pd-card info-card">
+    <h2 class="info-title"><span data-i18n="info.title">币种资料</span> <span class="info-pair" id="infoPair"></span></h2>
+    <p class="info-banner" id="infoNew" hidden data-i18n="info.newBanner">上币已完成。现在可以补充币种资料，填写的内容会显示在币种详情页。也可以先跳过，之后随时回来填写。</p>
+    <p class="info-hint" data-i18n="info.hint">只有创建这个交易对的钱包可以修改。保存时会请你在钱包里签名，不花 gas。留空的项不会显示。</p>
+    <p class="info-lock" id="infoLock" hidden></p>
+    <div class="info-form" id="infoForm">
+      <div class="info-row"><label for="infoName" data-i18n="info.name">显示名称</label><input id="infoName" maxlength="60" data-i18n-ph="info.namePh" placeholder="例如 Token Finance"></div>
+      <div class="info-row"><label for="infoLogo" data-i18n="info.logo">Logo 链接</label><div class="info-logo"><img id="infoLogoImg" alt=""><input id="infoLogo" maxlength="300" placeholder="https://"><button type="button" class="ghost-btn info-upload" id="infoLogoUp" data-i18n="info.logoUpload">上传图片</button><input type="file" id="infoLogoFile" accept="image/png,image/jpeg,image/webp" hidden></div><span class="info-note" id="infoLogoNote" data-i18n="info.logoTip">上传后会自动裁成正方形并缩放到 256x256。</span></div>
+      <p class="info-note" id="infoAuto" hidden></p>
+      <div class="info-row"><label for="infoDesc" data-i18n="info.desc">项目简介</label><textarea id="infoDesc" maxlength="2000" rows="6" data-i18n-ph="info.descPh" placeholder="介绍项目做什么、代币用途、团队与路线图"></textarea><span class="info-count" id="infoDescCount">0 / 2000</span></div>
+      <div class="info-row"><label for="infoWeb" data-i18n="info.website">官网</label><input id="infoWeb" maxlength="200" placeholder="https://"></div>
+      <div class="info-row"><label for="infoX" data-i18n="info.twitter">X（Twitter）</label><input id="infoX" maxlength="80" data-i18n-ph="info.xPh" placeholder="https://x.com/… 或 @…"></div>
+      <div class="info-row"><label for="infoTg" data-i18n="info.telegram">Telegram</label><input id="infoTg" maxlength="100" data-i18n-ph="info.tgPh" placeholder="https://t.me/… 或 @…"></div>
+      <div class="info-row"><label for="infoDc" data-i18n="info.discord">Discord</label><input id="infoDc" maxlength="100" placeholder="https://discord.gg/…"></div>
+      <div class="info-row"><label for="infoWp" data-i18n="info.whitepaper">白皮书</label><input id="infoWp" maxlength="300" placeholder="https://"></div>
+      <div class="info-row"><label for="infoEmail" data-i18n="info.email">联系邮箱</label><input id="infoEmail" type="email" maxlength="200" data-i18n-ph="info.emailPh" placeholder="不公开，只有平台能看到"><span class="info-note" id="infoEmailNote"></span></div>
+      <p class="err" id="infoErr"></p>
+      <div class="info-acts"><button class="submit" id="infoSave" data-i18n="info.save">保存</button><a class="info-skip" id="infoSkip" data-route href="#" data-i18n="info.later">稍后再填</a></div>
+    </div>
+  </section>
+</main>
+
 <main class="view" id="viewPool" hidden>
-  <div class="pool-wrap">
 
-    <section class="pool-card">
-      <div class="pool-tabs">
-        <button class="pool-tab on" data-pooltab="add" data-i18n="pool.tabAdd">添加流动性</button>
-        <button class="pool-tab" data-pooltab="mine" data-i18n="pool.tabMine">我的流动性</button>
+  <div class="pool-wrap pc-wrap">
+    <div class="pc-head">
+      <div>
+        <h1 data-i18n="pc.title">项目方中心</h1>
+        <p class="pc-sub" data-i18n="pc.sub">上币、给做市资金授权、开启托管做市，三步都在这里。</p>
+      </div>
+      <a class="pc-link" data-route href="/mm" data-i18n="pc.toMm">自有机器人与 API Key</a>
+    </div>
+    <div class="mk-tabs pc-tabs">
+      <button class="mk-tab pc-tab on" data-pctab="list" data-i18n="pc.tabList">① 上币</button>
+      <button class="mk-tab pc-tab" data-pctab="fund" data-i18n="pc.tabFund">② 资金授权</button>
+      <button class="mk-tab pc-tab" data-pctab="host" data-i18n="pc.tabHost">③ 托管做市</button>
+    </div>
+
+    <section class="pc-pane" data-pc-pane="list">
+      <div class="ls-search-card">
+        <label class="ls-q" for="poolToken" data-i18n="pc.listQ">要上哪个币？</label>
+        <div class="ls-search">
+          <input id="poolToken" placeholder="粘贴代币合约地址 0x…" data-i18n-ph="pc.tokenPh" spellcheck="false" autocomplete="off">
+          <button class="ls-go" id="poolDetectBtn" data-i18n="pool.detect">识别</button>
+        </div>
+        <div class="ls-search-foot">
+          <button class="pc-textbtn" id="poolMyTokBtn" type="button" data-i18n="pc.pickMine">从我的钱包里选</button>
+          <span class="pc-dim" data-i18n="pc.listHint">上币不需要准备做市资金；开启做市后，交易对才会出现在行情里。</span>
+        </div>
+        <div class="pool-mytok-list hide" id="poolMyTokList"></div>
+        <p class="pool-err" id="lsErr1"></p>
       </div>
 
-      <div class="pool-pane" data-pool-pane="add">
-
-        <div class="pool-token-row">
-          <input id="poolToken" class="pool-addr" placeholder="0x… 代币合约地址" data-i18n-ph="pool.tokenPh" spellcheck="false" autocomplete="off">
-          <button class="pool-detect" id="poolDetectBtn" data-i18n="pool.detect">识别</button>
-        </div>
-
-        <div id="poolMetaBox" class="pool-ident hide">
-          <img id="poolLogoImg" class="pool-ident-logo" alt="">
-          <div class="pool-ident-main">
-            <input id="poolName" class="pool-ident-name" placeholder="名称" data-i18n-ph="pool.namePh">
-            <span class="pool-ident-sym" id="poolSymbol">-</span>
+      <div id="lsToken" class="pc-card ls-token hide">
+        <div class="ls-id">
+          <img id="lsLogoImg" class="ls-logo" alt="">
+          <div class="ls-id-main">
+            <div class="ls-id-name"><b id="lsSym">-</b><span id="lsNameShow" class="pc-dim"></span></div>
+            <span id="lsAddr" class="ls-addr"></span>
           </div>
-          <span class="pool-mode-tag" id="poolModeHint"></span>
+          <span id="lsBadge" class="pc-pill"></span>
         </div>
-        <input id="poolLogo" type="hidden">
-        <input id="poolDecimals" type="hidden">
-        <p class="pool-err" id="poolErr1"></p>
+        <div class="ls-facts">
+          <div><span data-i18n="pc.fRef">参考价</span><b id="lsRef">-</b></div>
+          <div><span data-i18n="pc.fDepth">PancakeSwap 深度</span><b id="lsDepth">-</b></div>
+          <div><span data-i18n="pc.fDec">精度</span><b id="lsDec">-</b></div>
+        </div>
 
-        <div id="poolAmountBox">
-          <div class="pool-amt">
-            <div class="pool-amt-head"><span data-i18n="pool.youPayBase">投入代币</span><span class="pool-amt-bal" id="poolVaultBase"></span></div>
-            <div class="pool-amt-body">
-              <input id="poolBaseAmt" class="pool-amt-input" inputmode="decimal" placeholder="0.0">
-              <span class="pool-amt-cur" id="poolBaseCur" data-i18n="pool.curToken">代币</span>
+        <div id="lsExisting" class="hide"></div>
+
+        <div id="lsForm" class="hide">
+
+          <div id="lsPriceBox" class="ls-price">
+            <div class="ls-price-fixed" id="lsPriceFixed">
+              <span id="lsPriceText"></span>
+              <button class="pc-textbtn" id="lsPriceEdit" type="button" data-i18n="pc.edit">修改</button>
+            </div>
+            <div class="ls-price-edit hide" id="lsPriceEditBox">
+              <label class="pc-label" for="lsPrice" data-i18n="pc.price">当前价格</label>
+              <div class="pc-input-unit"><input id="lsPrice" inputmode="decimal" placeholder="0.0"><span>USDT</span></div>
+              <p class="pc-help" id="lsPriceNote"></p>
             </div>
           </div>
 
-          <div class="pool-plus">+</div>
-
-          <div class="pool-amt">
-            <div class="pool-amt-head"><span data-i18n="pool.youPayQuote">投入 USDT</span><span class="pool-amt-bal" id="poolVaultQuote"></span></div>
-            <div class="pool-amt-body">
-              <input id="poolQuoteAmt" class="pool-amt-input" inputmode="decimal" placeholder="0.0">
-              <span class="pool-amt-cur">USDT</span>
+          <details class="pc-more" id="lsMore">
+            <summary><b data-i18n="pc.moreTitle">完善币种资料</b><span class="pc-dim" data-i18n="pc.moreHint">选填，上币后也可以在资料页补充</span></summary>
+            <div class="pc-more-body">
+              <div class="ls-meta-row">
+                <div class="ls-logo-edit">
+                  <img id="lsLogoPrev" class="ls-logo ls-logo-lg" alt="">
+                  <input type="hidden" id="lsLogo">
+                  <button class="pc-textbtn" id="lsLogoUp" type="button" data-i18n="pc.logoUp">更换 logo</button>
+                  <input type="file" id="lsLogoFile" accept="image/png,image/jpeg,image/webp" hidden>
+                </div>
+                <div class="ls-meta-main">
+                  <label class="pc-label" for="lsName" data-i18n="pc.name">显示名称</label>
+                  <input id="lsName" maxlength="40">
+                  <p class="pc-help" id="lsLogoNote"></p>
+                </div>
+              </div>
+              <label class="pc-label" for="lsDesc" data-i18n="pc.desc">一句话介绍</label>
+              <textarea id="lsDesc" rows="2" maxlength="2000" data-i18n-ph="pc.descPh" placeholder="这个币是做什么的"></textarea>
+              <div class="pc-label" data-i18n="pc.links">链接</div>
+              <div class="ls-links">
+                <div class="pc-input-pre"><span data-i18n="pc.linkWeb">官网</span><input id="lsWeb" placeholder="https://"></div>
+                <div class="pc-input-pre"><span>X</span><input id="lsX" placeholder="https://x.com/…"></div>
+                <div class="pc-input-pre"><span>Telegram</span><input id="lsTg" placeholder="https://t.me/…"></div>
+              </div>
             </div>
-          </div>
+          </details>
 
-          <div class="pool-info">
-            <div class="pool-info-row"><span data-i18n="pool.price">中间价</span><span id="poolPriceShow">-</span></div>
-            <div class="pool-info-row"><span data-i18n="pool.pvLevels">每侧挂单档数</span><span id="poolPvLevels">-</span></div>
-            <div class="pool-info-row"><span data-i18n="pool.pvWidth">盘口覆盖范围</span><span id="poolPvWidth">-</span></div>
-            <div class="pool-info-row" id="poolFeeRow" hidden><span data-i18n="pool.createFee">建对费</span><span id="poolFeeShow">-</span></div>
+          <div class="ls-cta">
+            <button class="pool-cta ls-submit" id="lsSubmit" data-i18n="pc.listBtn">上币</button>
+            <p class="pc-help ls-fee" id="lsFeeNote"></p>
+            <ol class="pc-steps hide" id="lsSteps">
+              <li data-s="create" data-i18n="pc.s1">在钱包里确认建交易对</li>
+              <li data-s="index" data-i18n="pc.s2">等交易对同步上线</li>
+              <li data-s="meta" data-i18n="pc.s3">签名保存名称和 logo</li>
+            </ol>
+            <p class="pool-err" id="lsErr"></p>
           </div>
-          <p class="pool-hint pool-hint-warn" id="poolThinHint" hidden data-i18n="pool.tooThin">投入金额太小，撑不起有效盘口。请增加投入数量。</p>
-          <p class="pool-hint pool-hint-warn" id="poolBalHint" hidden></p>
-
-          <button class="pool-cta" id="poolAddBtn" data-i18n="pool.addBtn">添加流动性</button>
-          <button class="pool-cta pool-sign-btn" id="poolSignBtn" hidden></button>
-          <div id="poolProgress" class="pool-progress"></div>
-          <div id="poolSteps" class="pool-steps" hidden></div>
-          <p class="pool-err" id="poolErr2"></p>
         </div>
       </div>
+      <div id="lsDone" class="pc-card pc-done hide"></div>
+    </section>
 
-      <div class="pool-pane hide" data-pool-pane="mine">
-        <p class="pool-mine-empty" id="poolMineEmpty" data-i18n="pool.mineEmpty">还没有做市中的交易对。切换到“添加流动性”即可开始。</p>
-        <div id="poolMineList"></div>
+    <section class="pc-pane hide" data-pc-pane="fund">
+      <div class="pc-gate" id="fdGate"></div>
+      <div id="fdBody" class="hide">
+        <div id="fdMode"></div>
+        <div class="pc-sec-head"><h2 data-i18n="pc.fundTitle">做市资金额度</h2><span class="pc-dim" data-i18n="pc.fundSub">资金一直在你的钱包里，只给交易合约一个可以动用的额度。</span></div>
+        <div id="fdTable" class="fd-list"></div>
+        <p class="mmx-status" id="fdProg"></p>
+        <p class="pool-err" id="fdErr"></p>
+        <details class="pc-more pc-legacy" id="fdLegacy" hidden>
+          <summary><b data-i18n="pc.legacyTitle">以前存入的做市资金</b><span class="pc-dim" data-i18n="pc.legacyShort">不再用于挂单，可以提回钱包</span></summary>
+          <div class="pc-more-body">
+            <p class="pc-help" data-i18n="pc.legacyHint">这些是以前存入的做市资金。现在做市资金都留在你自己的钱包里，这部分不再用于挂单，可以在这里提回钱包。</p>
+            <p class="pool-hint" id="poolMineEmpty" hidden></p>
+            <div id="poolMineList"></div>
+          </div>
+        </details>
       </div>
     </section>
 
+    <section class="pc-pane hide" data-pc-pane="host">
+      <div class="pc-gate" id="hsGate"></div>
+      <div id="hsBody" class="hide">
+        <div id="hsAuth"></div>
+        <div class="pc-sec-head"><h2 data-i18n="pc.hostTitle">托管中的交易对</h2><span class="pc-dim" data-i18n="pc.hostSub">平台机器人只能挂单，动不了你的钱，随时可以暂停或停止。</span></div>
+        <div id="hsPairs" class="hs-list"></div>
+        <div class="pc-add">
+          <select id="hsAddSel"></select>
+          <button class="pc-btn2" id="hsAddBtn" data-i18n="pc.addPair">添加交易对</button>
+        </div>
+        <p class="pool-err" id="hsErr"></p>
+      </div>
+    </section>
   </div>
 </main>
 
 <main class="view" id="viewMM" hidden>
-  <div class="mmx-wrap">
+  <div class="mmx-wrap mmc-wrap">
 
-    <section class="mmx-hero">
-      <h1 data-i18n="mmx.heroTitle">成为 SORDEX 做市商</h1>
-      <p data-i18n="mmx.heroSub">非托管、零审核、即时开通。用自己的资金地址签名领取 API Key，自建策略对接订单簿。</p>
-    </section>
+    <div class="mk-head">
+      <h1 data-i18n="mk.title">API 管理</h1>
+      <a class="mk-doc" href="/api.html" data-i18n="mk.docs">API 文档</a>
+    </div>
+    <div class="mk-tabs">
+      <button class="mk-tab on" data-mktab="create" data-i18n="mk.tabCreate">创建 API Key</button>
+      <button class="mk-tab" data-mktab="keys" data-i18n="mk.tabKeys">我的 API Key</button>
+    </div>
 
-    <section class="mmx-feats">
-      <div class="mmx-feat"><h3 data-i18n="mmx.f1t">非托管</h3><p data-i18n="mmx.f1d">资金始终锁在你自己的做市金库或钱包授权额度内，平台零提现权，撤回随时。</p></div>
-      <div class="mmx-feat"><h3 data-i18n="mmx.f2t">maker 费率 0</h3><p data-i18n="mmx.f2d">认证做市商挂单免协议费，只有吃单按普通费率。盘口越好，激励越高。</p></div>
-      <div class="mmx-feat"><h3 data-i18n="mmx.f3t">零审核即时开通</h3><p data-i18n="mmx.f3d">资金地址签名即时领取 API Key，无需等待人工审核。随时自助轮换、更新 IP。</p></div>
-      <div class="mmx-feat"><h3 data-i18n="mmx.f4t">自建策略</h3><p data-i18n="mmx.f4d">用 API 提交你自己的签名报价，完全掌控价格与节奏；也可用平台公开自动做市规则一键托管。</p></div>
+    <div class="mk-pane" data-mk-pane="create">
+
+    <section class="pool-card">
+      <div class="pool-card-top"><h2 data-i18n="mmc.genTitle">① 授权做市额度</h2></div>
+      <p class="mmx-tip" data-i18n="mmc.genIntro">选好交易对、填好授权额度后点「一键授权」，钱包会依次弹出几笔确认（授权两种币、切换为钱包授权模式），每一笔都要确认完成。授权只是给结算合约一个可动用的额度，资金仍在你的钱包里。</p>
+      <label class="mmx-label" data-i18n="mmw.pair">交易对</label>
+      <select id="mmcPair" class="mmw-sel"></select>
+      <div class="pool-info"><div class="pool-info-row"><span data-i18n="mmw.live">实时价格</span><span id="mmcLive">-</span></div></div>
+      <label class="mmx-label" data-i18n="mmc.maker">做市钱包（当前连接的钱包，下面领取 API Key 也用它）</label>
+      <input id="mmcMaker" class="pool-addr" readonly placeholder="0x…" spellcheck="false" autocomplete="off">
+      <label class="mmx-label" data-i18n="mmc.signer">另一个签报价的地址（选填，不填就由当前钱包自己签）</label>
+      <input id="mmcSigner" class="pool-addr" placeholder="0x…" spellcheck="false" autocomplete="off">
+      <p class="mmx-tip" data-i18n="mmc.signerTip">如果想让另一个地址替你签报价，在这里填它的地址（选填）。建议用只放少量 BNB 的新钱包：它只能签报价，不能转走资金。</p>
+      <div id="mmcAgentBox">
+        <div class="field two mmw-amts">
+          <div><label class="mmx-label" data-i18n="mmw.lo">最低价（USDT）</label><input id="mmcLo" inputmode="decimal" placeholder="0.0"></div>
+          <div><label class="mmx-label" data-i18n="mmw.hi">最高价（USDT）</label><input id="mmcHi" inputmode="decimal" placeholder="0.0"></div>
+        </div>
+        <label class="mmx-label" data-i18n="mmc.days">签报价地址的授权有效期（天）</label>
+        <input id="mmcDays" class="pool-addr" inputmode="numeric" value="180">
+      </div>
+      <p class="mmx-tip" id="mmcRangeTip"></p>
+      <p class="mmx-tip" id="mmcCalls"></p>
+      <button class="pool-cta" id="mmcAuth" data-i18n="mmc.authBtn">一键授权</button>
+      <div class="mmw-row"><button class="mmx-mini" id="mmcCheck" data-i18n="mmc.check">查询当前授权状态</button><button class="mmx-mini" id="mmcRevokeBtn" data-i18n="mmc.revokeBtn">撤销全部授权</button></div>
+      <p class="mmx-status" id="mmcProg"></p>
+      <div id="mmcStatus" class="pool-info" hidden></div>
+      <p class="pool-err" id="mmcErr"></p>
     </section>
 
     <section class="pool-card">
-      <div class="pool-card-top"><h2 data-i18n="mmx.flowTitle">接入流程</h2></div>
-      <ol class="mmx-steps">
-        <li><span class="mmx-num">1</span><div><b data-i18n="mmx.s1t">准备资金</b><span data-i18n="mmx.s1d">资金放在 EOA 钱包，或放在合约金库 / 多签（无私钥）。</span></div></li>
-        <li><span class="mmx-num">2</span><div><b data-i18n="mmx.s2t">签名领取 Key</b><span data-i18n="mmx.s2d">EOA 直接本地址签名；合约金库先 setAgent 授权一个签名地址，再用该地址代签。</span></div></li>
-        <li><span class="mmx-num">3</span><div><b data-i18n="mmx.s3t">配置 IP 白名单</b><span data-i18n="mmx.s3d">填入你的做市程序出口 IP 或网段，只有白名单内的 IP 能用这把 Key 报价。</span></div></li>
-        <li><span class="mmx-num">4</span><div><b data-i18n="mmx.s4t">对接 API 报价</b><span data-i18n="mmx.s4d">请求头带 x-mm-key 提交签名报价。接口文档见 API 页。</span></div></li>
-      </ol>
-    </section>
-
-    <section class="pool-card">
-      <div class="pool-card-top"><h2 data-i18n="mmx.applyTitle">领取 API Key</h2></div>
-
+      <div class="pool-card-top"><h2 data-i18n="mk.createTitle">② 创建 API Key</h2></div>
       <div id="mmxConnectHint" class="mmx-connect">
-        <p data-i18n="mmx.connectFirst">请先连接钱包，再领取或管理你的 API Key。</p>
+        <p data-i18n="mk.connectCreate">连接钱包后创建 API Key。</p>
         <button class="pool-cta" id="mmxConnectBtn" data-i18n="mmx.connectBtn">连接钱包</button>
       </div>
-
       <div id="mmxForm" class="hide">
-        <label class="mmx-label" data-i18n="mmx.maker">资金地址（做市资金所在地址）</label>
-        <input id="mmxMaker" class="pool-addr" placeholder="0x…" spellcheck="false" autocomplete="off">
-        <p class="mmx-tip" id="mmxMakerTip"></p>
-
+        <p class="mmx-tip" id="mmxModeTip"></p>
+        <p class="pool-hint pool-hint-warn" id="mkHasKeyNote" hidden data-i18n="mk.hasKeyNote">这个钱包已经有一个 API Key。再创建会替换掉旧的，旧 Key 立即失效。只想改 IP 白名单或名称，请到「我的 API Key」里编辑。</p>
+        <div class="field two mmx-opt">
+          <div><label class="mmx-label" data-i18n="mmx.labelName">名称（可选）</label><input id="mmxName" maxlength="60" placeholder=""></div>
+          <div><label class="mmx-label" data-i18n="mmx.email">邮箱（可选）</label><input id="mmxEmail" maxlength="100" placeholder="you@example.com"></div>
+        </div>
         <label class="mmx-label" data-i18n="mmx.ips">允许的 IP / 网段（每行一个，支持 1.2.3.4 或 1.2.3.0/24）</label>
         <textarea id="mmxIps" class="mmx-ta" rows="3" placeholder="1.2.3.4&#10;10.0.0.0/8"></textarea>
         <button class="mmx-mini" id="mmxMyIpBtn" data-i18n="mmx.myip">填入我的当前出口 IP</button>
-
-        <div class="field two mmx-opt">
-          <div><label class="mmx-label" data-i18n="mmx.labelName">名称（可选）</label><input id="mmxName" placeholder=""></div>
-          <div><label class="mmx-label" data-i18n="mmx.email">邮箱（可选）</label><input id="mmxEmail" placeholder="you@example.com"></div>
-        </div>
-
         <p class="mmx-status" id="mmxStatus"></p>
-        <button class="pool-cta" id="mmxIssueBtn" data-i18n="mmx.issueBtn">签名并领取 API Key</button>
+        <button class="pool-cta" id="mmxIssueBtn" data-i18n="mk.createBtn">创建 API Key</button>
         <p class="pool-err" id="mmxErr"></p>
-
-        <div id="mmxKeyResult" class="mmx-keybox hide">
-          <p class="mmx-keywarn" data-i18n="mmx.keyWarn">请立刻复制保存，这把 Key 只显示这一次，关闭后无法再次查看。</p>
-          <div class="mmx-keyrow"><code id="mmxKeyValue"></code><button class="mmx-mini" id="mmxKeyCopy" data-i18n="mmx.copy">复制</button></div>
-        </div>
-
-        <div id="mmxManage" class="mmx-manage hide">
-          <div class="pool-info">
-            <div class="pool-info-row"><span data-i18n="mmx.curStatus">当前状态</span><span id="mmxCurStatus">-</span></div>
-            <div class="pool-info-row"><span data-i18n="mmx.curIps">当前白名单</span><span id="mmxCurIps">-</span></div>
-          </div>
-          <button class="pool-cta slim" id="mmxUpdateIpBtn" data-i18n="mmx.updateIpBtn">更新 IP 白名单</button>
-          <p class="mmx-tip" data-i18n="mmx.rotateTip">重新点「签名并领取」会轮换 Key，旧 Key 立即失效。</p>
-        </div>
       </div>
     </section>
+    </div>
 
+    <div class="mk-pane hide" data-mk-pane="keys">
+    <section class="pool-card">
+      <div class="pool-card-top"><h2 data-i18n="mk.tabKeys">我的 API Key</h2></div>
+      <div id="mkConnect" class="mmx-connect hide">
+        <p data-i18n="mk.connectKeys">连接钱包后查看和管理你的 API Key。</p>
+        <button class="pool-cta" id="mkConnectBtn" data-i18n="mmx.connectBtn">连接钱包</button>
+      </div>
+      <div id="mkEmpty" class="mk-empty hide">
+        <p data-i18n="mk.empty">这个钱包还没有 API Key。</p>
+        <button class="pool-cta slim" id="mkGoCreate" data-i18n="mk.goCreate">去创建</button>
+      </div>
+      <div id="mkList" class="hide">
+        <div id="mkCard"></div>
+        <div id="mkEdit" class="mk-edit hide">
+          <h3 data-i18n="mk.editTitle">编辑 API Key</h3>
+          <div class="field two mmx-opt">
+            <div><label class="mmx-label" data-i18n="mmx.labelName">名称（可选）</label><input id="mkName" maxlength="60"></div>
+            <div><label class="mmx-label" data-i18n="mmx.email">邮箱（可选）</label><input id="mkEmail" maxlength="100" placeholder="you@example.com"></div>
+          </div>
+          <label class="mmx-label" data-i18n="mmx.ips">允许的 IP / 网段（每行一个，支持 1.2.3.4 或 1.2.3.0/24）</label>
+          <textarea id="mkIps" class="mmx-ta" rows="4" placeholder="1.2.3.4&#10;10.0.0.0/8"></textarea>
+          <button class="mmx-mini" id="mkMyIpBtn" data-i18n="mmx.myip">填入我的当前出口 IP</button>
+          <div class="mk-edit-act"><button class="pool-cta slim" id="mkSaveBtn" data-i18n="mk.saveBtn">保存修改</button><button class="mmx-mini" id="mkCancelBtn" data-i18n="mk.cancelBtn">取消</button></div>
+        </div>
+        <p class="mmx-status" id="mkStatus"></p>
+        <p class="pool-err" id="mkErr"></p>
+      </div>
+    </section>
+    </div>
   </div>
 </main>
 
@@ -694,7 +825,7 @@
           <div class="seg-mini" id="pnlRange"><button data-range="7">7D</button><button class="on" data-range="30">30D</button><button data-range="90">90D</button><button data-range="0" data-i18n="acct.all">全部</button></div>
         </div>
         <div class="pnl-chart-wrap"><canvas id="pnlChart"></canvas><div class="pnl-tip" id="pnlTip" hidden></div></div>
-        <p class="pnl-note" data-i18n="acct.pnlNote">按你在 SORDEX 的成交和做市记录计算，不含钱包外的转入转出。交易收益按平均成本法，做市收益 = 金库现值 − 净投入。</p>
+        <p class="pnl-note" data-i18n="acct.pnlNote">按你在 SORDEX 的成交和做市记录计算，不含钱包外的转入转出。交易收益按平均成本法，做市收益 = 做市资金现值 − 净投入。</p>
       </div>
 
       <div class="acct-tabs" id="acctTabs">
@@ -762,12 +893,15 @@
     <div class="wm-row"><span class="k" id="wmBaseK" data-i18n="wallet.base">可用基础币</span><span class="v" id="wmBase">-</span></div>
     <a class="wm-row wm-acct" href="/account" data-route><span class="k" data-i18n="wallet.viewAccount">查看我的资产</span><span class="v"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span></a>
   </div>
+  <button class="wm-out wm-switch" id="wmSwitch" data-i18n="wallet.switch">切换钱包</button>
   <button class="wm-out" id="wmDisconnect" data-i18n="wallet.disconnect">断开连接</button>
 </div>
 
 <div class="toast-host" id="toastHost"></div>
 
 <script src="/config.js"></script>
-<script type="module" src="/app.js?v=20261117t1"></script>
+<script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
+<script src="/vendor/walletconnect-ethereum-provider.umd.js" defer></script>
+<script type="module" src="/app.js?v=20261122v12"></script>
 </body>
 </html>
