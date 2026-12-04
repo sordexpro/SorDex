@@ -13,3 +13,12 @@
   for (var i = 0; i < btns.length; i++) btns[i].onclick = function () { set(this.getAttribute('data-lang-btn')); };
   set(saved === 'en' ? 'en' : 'zh');
 })();
+
+(function () {
+  var c = window.__SORDEX__ || {};
+  var cells = document.querySelectorAll('[data-addr]');
+  for (var i = 0; i < cells.length; i++) {
+    var v = c[cells[i].getAttribute('data-addr')];
+    if (v && /^0x[0-9a-fA-F]{40}$/.test(v)) cells[i].textContent = v;
+  }
+})();

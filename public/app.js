@@ -30,11 +30,14 @@ const CHAIN = {
 
 const api = (path) => CONFIG.apiBase + path;
 
-const QUOTE_T = '(address maker,uint256 pairId,uint8 side,uint256 priceNum,uint256 priceDen,uint256 baseQty,uint64 expiry,uint256 nonce,uint256 salt,bool postOnly)';
+const QUOTE_T = '(address maker,uint32 book,uint256 pairId,uint8 side,uint256 priceNum,uint256 priceDen,uint256 baseQty,uint64 issuedAt,uint64 epoch,uint64 expiry,uint256 salt,bool postOnly)';
 const REF_T = `(uint8 kind,uint256 id,${QUOTE_T} q,bytes sig)`;
 const bookAbi = parseAbi([
   `function placeOrder((uint256 pairId,uint8 side,uint256 qty,uint256 priceNum,uint256 priceDen,uint64 expiry,uint256 deadline,uint256 minTakeOut) pp,${REF_T}[] takeFirst) returns (uint256 id, uint256 filled)`,
   `function take((uint256 pairId,bool takerBuys,uint256 maxBaseQty,uint256 limitNum,uint256 limitDen,uint256 minTakerOut,uint256 deadline,uint256 minBaseFill,uint256 maxPayIn) tp,${REF_T}[] refs) returns (uint256)`,
+
+  `function placeOrderNative((uint256 pairId,uint8 side,uint256 qty,uint256 priceNum,uint256 priceDen,uint64 expiry,uint256 deadline,uint256 minTakeOut) pp,${REF_T}[] takeFirst) payable returns (uint256 id, uint256 filled)`,
+  `function takeNative((uint256 pairId,bool takerBuys,uint256 maxBaseQty,uint256 limitNum,uint256 limitDen,uint256 minTakerOut,uint256 deadline,uint256 minBaseFill,uint256 maxPayIn) tp,${REF_T}[] refs) payable returns (uint256)`,
   'function cancelOrder(uint256 id)',
   'function amendOrder(uint256 id, uint256 newPriceNum, uint256 newPriceDen, uint256 newQty, uint256 deadline)',
   'function getOrder(uint256 id) view returns ((uint256 id, address owner, uint256 pairId, uint8 side, uint256 priceNum, uint256 priceDen, uint256 originalBaseQty, uint256 remainingBaseQty, uint256 lockedQuote, uint64 createdSeq, uint64 expiry, uint16 feeBps, uint16 makerFeeBps, uint16 buyTaxBps, uint16 sellTaxBps, address taxRecipient, uint8 status))',
@@ -42,7 +45,7 @@ const bookAbi = parseAbi([
   'function requiredQuoteLock(uint256 baseQty, uint256 priceNum, uint256 priceDen, uint16 feeBps, uint16 buyTaxBps) pure returns (uint256)',
 ]);
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
-const EMPTY_QUOTE = { maker: ZERO_ADDR, pairId: 0n, side: 0, priceNum: 0n, priceDen: 0n, baseQty: 0n, expiry: 0n, nonce: 0n, salt: 0n, postOnly: false };
+const EMPTY_QUOTE = { maker: ZERO_ADDR, book: 0, pairId: 0n, side: 0, priceNum: 0n, priceDen: 0n, baseQty: 0n, issuedAt: 0n, epoch: 0n, expiry: 0n, salt: 0n, postOnly: false };
 const erc20Abi = parseAbi([
   'function balanceOf(address) view returns (uint256)',
   'function allowance(address,address) view returns (uint256)',
@@ -207,7 +210,7 @@ async function sendContractTx({ address, abi, functionName, args, account: from,
 const I18N = {
   zh: {
     'nav.trade': '交易', 'nav.markets': '行情', 'nav.home': '首页', 'title.home': '非托管现货订单簿',
-    'nav.account': '账户', 'nav.poolList': '项目方中心 · 上币做市', 'nav.apiDocs': 'API 文档', 'nav.mmKey': '做市商 · API Key',
+    'nav.account': '账户', 'nav.poolList': '做市与 API · 上币', 'nav.apiDocs': 'API 文档', 'nav.mmKey': '做市商 · API Key',
     'chart.toggle': 'K线', 'acct.greenUpS': '绿涨', 'acct.redUpS': '红涨',
     'wallet.viewAccount': '查看我的资产', 'wallet.notConnected': '未连接钱包',
     'acct.guestTitle': '你的资产，始终在你自己的钱包里',
@@ -227,7 +230,8 @@ const I18N = {
     'pp.title': '选择交易对', 'order.summary': '订单摘要', 'order.moreDetails': '更多明细', 'order.lessDetails': '收起明细', 'order.lPrice': '价格', 'order.lQty': '数量', 'order.lTotal': '成交额',
     't.vol24s': '24h量', 'book.lockedTag': '链上锁仓单', 'order.avbl': '可用', 'mkt.tapHint': '点一行切换交易对',
     'tab.assets': '资产', 'tab.lockNote': '挂单资产锁在合约里，成交或撤单前不会动',
-    'pa.wallet': '钱包可用', 'pa.locked': '挂单锁定', 'pa.vault': '待提回', 'pa.needWallet': '连接钱包后查看本交易对的资产。',
+    'pa.wallet': '钱包可用', 'pa.locked': '挂单锁定', 'pa.vault': '待提回', 'pa.book': '做市中',
+    'acct.bookDeposit': '存在合约里，随时可取回', 'acct.bookWallet': '留在钱包里，已计入钱包可用', 'acct.bookN': '第 {n} 行', 'pa.needWallet': '连接钱包后查看本交易对的资产。',
     'ord.reprice': '改价', 'ord.cancel': '撤单', 'ord.repriceTitle': '修改委托', 'ord.newPrice': '新价格', 'ord.newQty': '数量（只能减少）',
     'ord.confirm': '确认修改', 'ord.amended': '委托已修改', 'ord.badQty': '数量需要大于 0，且不能超过剩余数量 {n}。', 'ord.samePx': '价格和数量都没有变化。', 'ord.amendCrossAsk': '新价格已经能和盘口上的对手单（{p}）直接成交了。改价不会先按盘口价成交，会按你的新价格成交，拿不到更好的价格。建议撤掉这一单再按新价格重新下单。仍要直接改价吗？', 'order.crossNoPlanAsk': '这笔限价单本来可以马上按盘口价成交，但盘口刚刚更新，这次没拿到可成交的对手单。继续的话会按你的限价直接挂单，可能按你的限价成交、拿不到更好的价格。要继续吗？', 'order.crossNoPlan': '已取消。盘口刚更新，请稍后再试。', 'book.srcBoth': '用户挂单 + 做市商报价', 'book.srcMm': '做市商报价', 'ord.wouldCross': '新价格已经能和盘口上的对手单直接成交了。改价不会先按盘口价成交，可能吃亏。请先撤掉这一单，再按新价格重新下单，系统会自动先按盘口的更优价格成交。',
     'ord.time': '时间', 'ord.remain': '剩余', 'ord.partial': '部分成交', 'ord.partialRefunded': '部分成交，剩余已退回', 'st.expiredOpen': '已到期，撤单取回',
@@ -245,7 +249,7 @@ const I18N = {
     'nf.title': '页面不存在', 'nf.desc': '你访问的页面不存在，可能是链接写错了，或者页面已经下线。', 'nf.home': '返回首页',
     'foot.api': 'API 文档', 'foot.mm': '成为做市商',
     'swap.balShort': '钱包里的 {sym} 不够，当前余额 {n}（买入还需加 {fee}% 手续费）。请减少金额。', 'swap.balShortSell': '钱包里的 {sym} 不够，当前余额 {n}。请减少数量。',
-    'nav.list': '上币', 'nav.mm': '做市', 'nav.pool': '上币做市', 'nav.mmpro': '做市商', 'nav.futures': '合约', 'nav.launchpad': '发射台', 'soon.toast': '敬请期待，功能正在开发中', 'nav.referral': '返佣', 'nav.api': 'API', 'nav.swap': '快捷交易', 'nav.lang': '语言',
+    'nav.list': '上币', 'nav.mm': '做市', 'nav.pool': '做市与 API', 'nav.mmpro': '做市商', 'nav.futures': '合约', 'nav.launchpad': '发射台', 'soon.toast': '敬请期待，功能正在开发中', 'nav.referral': '返佣', 'nav.api': 'API', 'nav.swap': '快捷交易', 'nav.lang': '语言',
     'mmx.heroTitle': '成为 SORDEX 做市商', 'mmx.heroSub': '非托管、零审核、即时开通。用自己的资金地址签名领取 API Key，自建策略对接订单簿。',
     'mmx.f1t': '非托管', 'mmx.f1d': '资金始终锁在你自己的做市金库或钱包授权额度内，平台零提现权，撤回随时。',
     'mmx.f2t': 'maker 费率 0', 'mmx.f2d': '认证做市商挂单免协议费，只有吃单按普通费率。盘口越好，激励越高。',
@@ -383,7 +387,7 @@ const I18N = {
     'swap.title': '快捷交易', 'swap.sub': '选币种与数量，按当前盘口市价成交',
     'swap.buy': '买入', 'swap.sell': '卖出', 'swap.youPay': '支付', 'swap.youGet': '预计获得',
     'swap.token': '币种', 'swap.slip': '滑点上限', 'swap.avgPrice': '均价', 'swap.impact': '价格影响',
-    'num.noNegative': '只能输入正数，负号已去掉。', 'num.noExp': '请直接输入数字，不支持 1e5 这种写法。', 'num.digitsOnly': '只能输入数字和小数点。', 'num.maxDec': '最多 {n} 位小数，多出的位数已去掉。', 'num.noDec': '这里只能输入整数。',
+    'num.noNegative': '只能输入正数，已恢复成原来的数值。', 'num.noExp': '请直接输入数字，不支持 1e5 这种写法，已恢复成原来的数值。', 'num.digitsOnly': '只能输入数字和小数点，已恢复成原来的数值。', 'num.maxDec': '最多 {n} 位小数，多出的位数已去掉。', 'num.noDec': '这里只能输入整数。',
     'err.decMismatch': '这个代币的精度信息和链上不一致，为了你的资金安全已停止操作，请刷新页面后再试或联系平台。', 'swap.minGet': '最少获得', 'swap.maxPay': '最多支付', 'swap.fee': '手续费', 'swap.btnBuy': '市价买入', 'swap.btnSell': '市价卖出',
     'swap.transferTax': '代币转账税', 'swap.taxUnknown': '该代币可能收取转账税，实际到账以钱包为准。',
     'swap.submitting': '提交中…', 'swap.done': '交易已提交，等待上链确认。',
@@ -558,6 +562,7 @@ const I18N = {
     'order.selfTrade': '盘口上能成交的都是你自己的挂单或做市报价，不能和自己成交。请换一个钱包来吃单，或等其他用户/做市商的报价。',
     'order.slippage': '成交量比预期少很多（盘口在你确认的瞬间被别人吃掉了），为保护你，这笔已被取消，没有扣款。请刷新后重试。',
     'order.noFill': '这笔没有成交：对手报价可能刚被吃掉或已过期，请刷新后重试。',
+    'order.tooSmallQty': '这笔限价单的数量太少了：每笔至少 {b} {s}。请增加数量后再下单，或改用市价单。',
     'order.tooSmall': '这笔限价单太小了：每笔至少 {n} {qs}，按这个价格至少要买卖 {b} {s}。请增加数量后再下单，或改用市价单。', 'order.minQty': '低于最小下单量，至少需要', 'order.minNotional': '低于最小下单额，本单金额至少需要',
     'order.restTooSmall': '能成交的部分已经成交。剩下的数量太小，没有挂到盘口上，挂单金额至少需要',
     'order.approving': '正在授权该代币（仅首次需要）…', 'order.stuckHint': '这笔交易等了很久还没有收到钱包的回复，按钮已恢复。如果你已经在钱包里确认，请稍后在“我的委托”或区块浏览器里核对，不要重复提交。',
@@ -575,7 +580,7 @@ const I18N = {
 
     'ticker.vol': '24h成交额', 'ticker.bid': '买一', 'ticker.ask': '卖一', 'ticker.spread': '价差', 'ticker.fee': '手续费',
     'ticker.spot': '现货', 'ticker.details': '币种详情',
-    'chart.chart': '图表', 'chart.depth': '深度', 'chart.candle': '蜡烛', 'chart.line': '折线',
+    'chart.chart': '图表', 'chart.live': '实时价格', 'chart.liveWait': '正在等待实时价格…', 'chart.depth': '深度', 'chart.candle': '蜡烛', 'chart.line': '折线',
     'chart.tf1m': '1m', 'chart.tf5m': '5m', 'chart.tf15m': '15m', 'chart.tf1h': '1H', 'chart.tf4h': '4H', 'chart.tf1d': '1D',
 
     'mtab.chart': '图表', 'mtab.book': '盘口', 'mtab.trades': '成交',
@@ -594,7 +599,7 @@ const I18N = {
   },
   en: {
     'nav.trade': 'Trade', 'nav.markets': 'Markets', 'nav.home': 'Home', 'title.home': 'Non-custodial spot order book',
-    'nav.account': 'Account', 'nav.poolList': 'Project hub · List and market make', 'nav.apiDocs': 'API docs', 'nav.mmKey': 'Market maker · API key',
+    'nav.account': 'Account', 'nav.poolList': 'Market making & API · Listing', 'nav.apiDocs': 'API docs', 'nav.mmKey': 'Market maker · API key',
     'chart.toggle': 'Chart', 'acct.greenUpS': 'Green up', 'acct.redUpS': 'Red up',
     'wallet.viewAccount': 'View my assets', 'wallet.notConnected': 'Wallet not connected',
     'acct.guestTitle': 'Your assets always stay in your own wallet',
@@ -614,7 +619,8 @@ const I18N = {
     'pp.title': 'Select a pair', 'order.summary': 'Order summary', 'order.moreDetails': 'More details', 'order.lessDetails': 'Hide details', 'order.lPrice': 'Price', 'order.lQty': 'Size', 'order.lTotal': 'Total',
     't.vol24s': '24h vol', 'book.lockedTag': 'Locked orders', 'order.avbl': 'Avbl', 'mkt.tapHint': 'Tap a row to switch pairs',
     'tab.assets': 'Assets', 'tab.lockNote': 'Assets in open orders stay locked in the contract until filled or cancelled',
-    'pa.wallet': 'In wallet', 'pa.locked': 'In orders', 'pa.vault': 'To withdraw', 'pa.needWallet': 'Connect your wallet to see your assets for this pair.',
+    'pa.wallet': 'In wallet', 'pa.locked': 'In orders', 'pa.vault': 'To withdraw', 'pa.book': 'Market making',
+    'acct.bookDeposit': 'Held in the contract, withdraw any time', 'acct.bookWallet': 'Kept in your wallet, already counted as in wallet', 'acct.bookN': 'Book {n}', 'pa.needWallet': 'Connect your wallet to see your assets for this pair.',
     'ord.reprice': 'Reprice', 'ord.cancel': 'Cancel', 'ord.repriceTitle': 'Edit order', 'ord.newPrice': 'New price', 'ord.newQty': 'Amount (can only go down)',
     'ord.confirm': 'Confirm', 'ord.amended': 'Order updated', 'ord.badQty': 'The amount must be above 0 and no more than the remaining {n}.', 'ord.samePx': 'Neither the price nor the amount has changed.', 'ord.amendCrossAsk': 'The new price would trade straight away against an order already on the book ({p}). Editing does not fill at the better book price first; it fills at your new price. We suggest canceling this order and placing a new one instead. Edit the price anyway?', 'order.crossNoPlanAsk': 'This limit order could fill right away at book prices, but the book just changed and we could not fetch the orders to fill against. If you continue, it will be placed at your limit price and may fill there instead of at a better price. Continue?', 'order.crossNoPlan': 'Canceled. The book just changed, please try again in a moment.', 'book.srcBoth': 'User orders + market-maker quotes', 'book.srcMm': 'Market-maker quotes', 'ord.wouldCross': 'The new price would trade straight away against orders already on the book. Editing an order does not fill at the better book price first, so you could lose out. Please cancel this order and place a new one at the new price instead; a new order fills at the best book prices first.',
     'ord.time': 'Time', 'ord.remain': 'Remaining', 'ord.partial': 'Partially filled', 'ord.partialRefunded': 'Partially filled, rest refunded', 'st.expiredOpen': 'Expired, cancel to get funds back',
@@ -632,7 +638,7 @@ const I18N = {
     'nf.title': 'Page not found', 'nf.desc': "The page you're looking for doesn't exist. The link may be wrong, or the page has been taken down.", 'nf.home': 'Back to home',
     'foot.api': 'API docs', 'foot.mm': 'Become a market maker',
     'swap.balShort': "You don't have enough {sym} in your wallet (balance: {n}; buying also needs a {fee}% fee). Please lower the amount.", 'swap.balShortSell': "You don't have enough {sym} in your wallet (balance: {n}). Please lower the amount.",
-    'nav.list': 'List', 'nav.mm': 'Market making', 'nav.pool': 'Listing', 'nav.mmpro': 'Market maker', 'nav.futures': 'Futures', 'nav.launchpad': 'Launchpad', 'soon.toast': "Coming soon. We're still building this.", 'nav.referral': 'Referral', 'nav.api': 'API', 'nav.swap': 'Quick Trade', 'nav.lang': 'Language',
+    'nav.list': 'List', 'nav.mm': 'Market making', 'nav.pool': 'Market making & API', 'nav.mmpro': 'Market maker', 'nav.futures': 'Futures', 'nav.launchpad': 'Launchpad', 'soon.toast': "Coming soon. We're still building this.", 'nav.referral': 'Referral', 'nav.api': 'API', 'nav.swap': 'Quick Trade', 'nav.lang': 'Language',
     'mmx.heroTitle': 'Become a SORDEX market maker', 'mmx.heroSub': 'Non-custodial, no review, instant onboarding. Sign with your funding address to get an API Key and run your own strategy against the order book.',
     'mmx.f1t': 'Non-custodial', 'mmx.f1d': 'Funds stay locked in your own market-making vault or wallet allowance; the platform can never withdraw, and you can pull out anytime.',
     'mmx.f2t': 'Zero maker fee', 'mmx.f2d': 'Verified makers pay no protocol fee on resting orders; only takers pay the normal fee. Better quotes, better rewards.',
@@ -770,7 +776,7 @@ const I18N = {
     'swap.title': 'Quick Trade', 'swap.sub': 'Pick a token and amount, fill at market against the live book',
     'swap.buy': 'Buy', 'swap.sell': 'Sell', 'swap.youPay': 'You pay', 'swap.youGet': 'You receive (est.)',
     'swap.token': 'Token', 'swap.slip': 'Max slippage', 'swap.avgPrice': 'Avg price', 'swap.impact': 'Price impact',
-    'num.noNegative': 'Only positive numbers are allowed, so the minus sign was removed.', 'num.noExp': 'Please type the number in full; formats like 1e5 are not supported.', 'num.digitsOnly': 'Only digits and a decimal point are allowed.', 'num.maxDec': 'Up to {n} decimal places; the extra digits were removed.', 'num.noDec': 'Only whole numbers are allowed here.',
+    'num.noNegative': 'Only positive numbers are allowed, so the previous value was kept.', 'num.noExp': 'Please type the number in full; formats like 1e5 are not supported, so the previous value was kept.', 'num.digitsOnly': 'Only digits and a decimal point are allowed, so the previous value was kept.', 'num.maxDec': 'Up to {n} decimal places; the extra digits were removed.', 'num.noDec': 'Only whole numbers are allowed here.',
     'err.decMismatch': 'The decimals reported for this token do not match the chain, so we stopped to keep your funds safe. Please refresh the page and try again, or contact us.', 'swap.minGet': 'Min received', 'swap.maxPay': 'Max you pay', 'swap.fee': 'Fee', 'swap.btnBuy': 'Market buy', 'swap.btnSell': 'Market sell',
     'swap.transferTax': 'Token transfer tax', 'swap.taxUnknown': 'This token may charge a transfer tax; the amount you actually receive can be lower.',
     'swap.submitting': 'Submitting…', 'swap.done': 'Trade submitted, waiting for on-chain confirmation.',
@@ -945,6 +951,7 @@ const I18N = {
     'order.selfTrade': 'Everything you could fill on the book is your own orders or market-making quotes, and you cannot trade against yourself. Use a different wallet to take the order, or wait for quotes from other users or market makers.',
     'order.slippage': 'The fill would have been much smaller than expected because the book moved while you were confirming. To protect you, the order was cancelled and nothing was charged. Please refresh and try again.',
     'order.noFill': 'This order did not fill: the matching quotes may have just been taken or expired. Please refresh and try again.',
+    'order.tooSmallQty': 'The amount is too small. Each order must be at least {b} {s}. Please increase the amount, or use a market order instead.',
     'order.tooSmall': 'This limit order is too small. Each order must be at least {n} {qs}, which at this price means at least {b} {s}. Please increase the amount, or use a market order instead.', 'order.minQty': 'Below the minimum order size; you need at least', 'order.minNotional': 'Below the minimum order value; this order must be at least',
     'order.restTooSmall': 'The fillable part of your order went through. The rest was too small to post on the book; a resting order must be at least',
     'order.approving': 'Approving this token (first time only)…', 'order.stuckHint': 'This transaction has been waiting a long time for a reply from your wallet, so the button is available again. If you already confirmed it in your wallet, please check My orders or the block explorer shortly before submitting again.',
@@ -962,7 +969,7 @@ const I18N = {
 
     'ticker.vol': '24h volume', 'ticker.bid': 'Best bid', 'ticker.ask': 'Best ask', 'ticker.spread': 'Spread', 'ticker.fee': 'Taker fee',
     'ticker.spot': 'Spot', 'ticker.details': 'Token details',
-    'chart.chart': 'Chart', 'chart.depth': 'Depth', 'chart.candle': 'Candles', 'chart.line': 'Line',
+    'chart.chart': 'Chart', 'chart.live': 'Live price', 'chart.liveWait': 'Waiting for the live price…', 'chart.depth': 'Depth', 'chart.candle': 'Candles', 'chart.line': 'Line',
     'chart.tf1m': '1m', 'chart.tf5m': '5m', 'chart.tf15m': '15m', 'chart.tf1h': '1H', 'chart.tf4h': '4H', 'chart.tf1d': '1D',
 
     'mtab.chart': 'Chart', 'mtab.book': 'Order book', 'mtab.trades': 'Trades',
@@ -1516,7 +1523,7 @@ Object.assign(I18N.zh, {
   "pc.hs.drift_limited": "价格一小时内变化太大，暂停挂单",
   "pc.hs.rate_limited": "成交太快、亏损超限，暂停挂单",
   "pc.hs.no_band": "缺少价格带，暂停挂单",
-  "pc.hs.no_cap": "没有设置托管额度，暂停挂单",
+  "pc.hs.no_cap": "这一行还没设速率限额，暂停挂单",
   "mmc.authBtn": "一键授权", "mmc.revokeBtn": "撤销全部授权",
   "mmc.stepsTip": "点「一键授权」后，钱包会依次弹出 {n} 笔确认：授权挂单地址、设置价格带。",
   "mmc.amtNeed": "请填写要授权的代币数量或 USDT 数量。",
@@ -1835,7 +1842,7 @@ Object.assign(I18N.en, {
   "pc.hs.drift_limited": "The price moved too much within an hour; quoting paused",
   "pc.hs.rate_limited": "Fills came too fast and losses passed the limit; quoting paused",
   "pc.hs.no_band": "No price band set; quoting paused",
-  "pc.hs.no_cap": "No hosting limit set; quoting paused",
+  "pc.hs.no_cap": "No rate limit set on this book; quoting paused",
   "mmc.authBtn": "Authorize", "mmc.revokeBtn": "Revoke all",
   "mmc.stepsTip": "After you tap \"Authorize\", your wallet will ask you to confirm {n} transactions in turn: authorize the quoting address, then set the price band.",
   "mmc.amtNeed": "Please enter the token amount or the USDT amount to authorize.",
@@ -1898,6 +1905,8 @@ function applyLang() {
   renderTrades();
   updateSummary();
   setTitle();
+
+  if (view === 'token' && curPair) { renderToken(curPair.pairId).catch(() => {}); renderTokenAbout(curPair.pairId).catch(() => {}); }
 }
 
 const TITLE_KEYS = { home: 'title.home', markets: 'nav.markets', swap: 'nav.swap', pool: 'nav.pool', mm: 'nav.mmpro', notfound: 'nf.title', account: 'nav.account' };
@@ -1909,6 +1918,371 @@ function setTitle() {
   } else head = t(TITLE_KEYS[view] || 'title.home');
   document.title = `${head} · SORDEX`;
 }
+
+Object.assign(I18N.zh, {
+  "mk.stepBook": "登记机器人的钱包",
+  "mk.stepBookTip": "在「做市」里新建一行时选「我的机器人 / API」，填机器人的钱包地址和价格带；已有的行，展开设置也能登记。这把钥匙只能为这一行签报价、下单，不能提现，也碰不到别的行。",
+  "mk.toBooks": "去登记",
+  "bk.pageTitle": "做市与 API",
+  "bk.pageSub": "上币，然后按交易对开做市：谁来报价、投入多少，每一行各管各的。",
+  "bk.toKeys": "API Key",
+  "bk.tab": "② 做市",
+  "bk.owner": "资金地址",
+  "bk.new": "新建一行",
+  "bk.none": "还没有做市。点“新建一行”，选交易对和谁来报价就能开始。",
+  "bk.danger": "紧急",
+  "bk.dangerHint": "冻结这个钱包的全部做市",
+  "pc.booksEmptyTitle": "我的做市",
+  "pc.booksEmptyText": "连接钱包后，在这里按交易对开做市、设投入、选谁来报价。",
+  "bk.whoPlatform": "平台托管",
+  "bk.whoOther": "委托做市商",
+  "bk.whoBot": "我的机器人",
+  "bk.whoSelf": "我自己签",
+  "bk.who.platform": "平台托管",
+  "bk.who.bot": "我的机器人 / API",
+  "bk.who.self": "我自己签",
+  "bk.stFrozen": "钱包已冻结",
+  "bk.stPausedMe": "已暂停",
+  "bk.stPausedHost": "平台已暂停",
+  "bk.stQuoting": "报价中 · {n} 张",
+  "bk.stNoFunds": "没有投入",
+  "bk.stIdle": "没有报价",
+  "bk.short": "钱包余额不够",
+  "bk.pause": "暂停",
+  "bk.resume": "恢复",
+  "bk.settings": "设置",
+  "bk.pausing": "请在钱包里确认暂停…",
+  "bk.resuming": "请在钱包里确认恢复…",
+  "bk.paused": "已暂停这一行，其它行不受影响。",
+  "bk.resumed": "已恢复。暂停前签的报价已作废，报价程序会用新报价接着挂。",
+  "bk.warnBalance": "钱包里的 {sym} 比分配给各行的少 {n}，部分报价会成交失败。请补回 {sym}，或减少某一行的投入。",
+  "bk.warnAllowance": "{sym} 给交易合约的授权比分配给各行的少 {n}，部分报价会成交失败。请在任意一行点“保存投入”补授权。",
+  "bk.multOn": "你是登记的做市商，挂单倍数 {x} 倍：盘口展示量放大，成交仍按真实资金。",
+  "bk.secInvWallet": "投入（钱留在钱包）",
+  "bk.secInvDeposit": "投入（钱存在合约里）",
+  "bk.walletHint": "这一行最多能花的数。来回成交不会用完；赚到的价差留在这一行。",
+  "bk.depositHint": "存进来的钱只给这一行用，随时可以取回到钱包。",
+  "bk.saveInv": "保存投入",
+  "bk.useAll": "钱包剩余全部",
+  "bk.deposit": "存入",
+  "bk.withdraw": "取回",
+  "bk.secWho": "谁来报价",
+  "bk.platformHint": "交给平台托管后，平台程序替这一行挂单。它只能挂单，不能动你的钱。",
+  "bk.toPlatform": "交给平台托管",
+  "bk.platformOn": "这一行已交给平台托管，接着选策略开启。",
+  "bk.noSigner": "还没有登记下单钥匙。",
+  "bk.signerPh": "机器人或 API 钱包地址 0x…",
+  "bk.days": "天",
+  "bk.addSigner": "登记",
+  "bk.until": "{d} 到期",
+  "bk.revoke": "撤销",
+  "bk.bandNewHint": "机器人只能在这个价格区间内报价，防止钥匙泄露后被人按离谱价格挂单。已按当前价的 1/10 到 10 倍预填，可以改成更窄的区间。",
+  "bk.needBand": "请填写价格带的下限和上限。",
+  "bk.curPrice": "当前价格：{p} {q}",
+  "bk.curPriceNone": "暂时没有当前价格，请自己确认后再填。",
+  "bk.bandHint": "机器人和平台托管只能在这个区间内报价，防止钥匙泄露后被人按离谱价格挂单。不设就不限制价格，之后可以随时修改。",
+  "bk.noBand": "这一行还没设价格带，机器人和平台托管的报价没有价格限制。建议在下面设好并保存，防止钥匙泄露后被按离谱价格挂单。",
+  "bk.botNewHint": "填你的机器人用来签报价的钱包地址（不是资金地址）。创建时会一并登记，这把钥匙只能为这一行签报价，不能提现，也碰不到别的行。",
+  "bk.botHint": "这把钥匙只能为这一行签报价、下单，不能提现，也碰不到别的行。用它领 API Key：",
+  "bk.toApi": "去领 API Key",
+  "bk.otherOp": "这一行委托给了 {a}。",
+  "bk.selfHint": "用资金地址本人的钱包给报价签名（适合自己写程序）。",
+  "bk.advHint": "速率限额、作废在途报价",
+  "bk.band": "价带",
+  "bk.low": "最低价",
+  "bk.high": "最高价",
+  "bk.noLimit": "不限",
+  "bk.saveBand": "保存价带",
+  "bk.limit": "速率限额（净流出）",
+  "bk.limitHint": "每个时间段最多净流出多少。来回成交互相抵扣，正常做市不会触发；钥匙泄露时能限制损失。代签的人用这一行吃单，必须先设它。",
+  "bk.hours": "小时",
+  "bk.saveLimit": "保存限额",
+  "bk.clearLimit": "取消限额",
+  "bk.void": "作废在途报价",
+  "bk.voidHint": "这一行此刻之前签出的报价全部失效，约 6 秒后新签的报价才有效。",
+  "bk.voidBtn": "全部作废",
+  "bk.revokeHost": "撤销平台托管",
+  "bk.unhostAsk": "停止后平台不再给这一行挂单，钱不动。确定停止吗？",
+  "bk.unopAsk": "撤销后这一行之前签的报价全部作废，平台（或委托的做市商）不能再为这一行报价。确定撤销吗？",
+  "bk.opRevoked": "已撤销，这一行之前签的报价已作废。",
+  "bk.unsignAsk": "撤销后这把钥匙不能再为这一行报价，这一行之前签的报价一并作废。确定撤销吗？",
+  "bk.signerAdded": "已登记下单钥匙。",
+  "bk.signerRevoked": "已撤销下单钥匙。",
+  "bk.badSigner": "请填写正确的钱包地址（0x 开头，42 位）。",
+  "bk.signerSelf": "资金地址本人签报价不需要登记。",
+  "bk.badDays": "有效天数请填 1 到 3650。",
+  "bk.badAmount": "请输入正确的数量。",
+  "bk.needAmount": "请填写要投入的数量。",
+  "bk.overWithdraw": "取回的数量不能超过这一行持有的数量。",
+  "bk.badBand": "最低价不能高于最高价。",
+  "bk.badWindow": "时间段请填 1 分钟到 30 天之间（按小时填，例如 1 或 0.5）。",
+  "bk.invSaved": "已保存这一行的投入。",
+  "bk.deposited": "已存入。",
+  "bk.withdrawn": "已取回到钱包。",
+  "bk.bandSaved": "已保存价带。",
+  "bk.limitSaved": "已保存速率限额。",
+  "bk.limitCleared": "已取消速率限额。",
+  "bk.voided": "已作废这一行之前签的报价。",
+  "bk.stApprove": "请在钱包里确认 {sym} 授权…",
+  "bk.stConfirm": "请在钱包里确认…",
+  "bk.stCreate": "请在钱包里确认新建这一行…",
+  "bk.stDeposit": "请在钱包里确认存入…",
+  "bk.freeze": "冻结全部做市",
+  "bk.unfreeze": "解冻",
+  "bk.freezeHint": "钥匙泄露或资金异常时用：这个钱包的所有行立刻停止，包括你自己的机器人。只有本人能解冻，解冻后之前签的报价全部作废。",
+  "bk.frozenNow": "这个钱包的全部做市已冻结。",
+  "bk.freezeAsk": "冻结后这个钱包的所有做市立刻停止，包括你自己的机器人。确定冻结吗？",
+  "bk.frozenDone": "已冻结全部做市。",
+  "bk.unfrozenDone": "已解冻。之前签的报价已作废，报价程序会用新报价接着挂。",
+  "bk.newTitle": "新建一行",
+  "bk.pair": "交易对",
+  "bk.funding": "钱放在哪",
+  "bk.fundWallet": "留在钱包",
+  "bk.fundDeposit": "存进合约",
+  "bk.fundWalletTip": "钱不离开钱包，只授权给交易合约。你自己转走钱，超出的报价会成交失败。",
+  "bk.fundDepositTip": "钱存进交易合约，只给这一行用，成交一定成功，随时可以取回。",
+  "bk.amount": "投入",
+  "bk.walletHas": "钱包里有 {b} {sym}、{q} USDT",
+"bk.idRace": "这一行建好了，但编号和预期的不一样，可能你在另一个页面同时新建了一行。请刷新页面，检查每一行的投入和谁来报价是否正确。",
+"bk.guardNoFunds": "这一行还没有投入资金，这次不会设速率限额。投入资金后请在高级参数里设一个，否则下单钥匙和平台托管签的报价不能成交。",
+"bk.guardNoRef": "暂时取不到这个币的参考价，这次不会设价格带。请之后在高级参数里手动设置。",
+"bk.guardNote": "交给平台托管或登记下单钥匙时，会一起设上默认保护：每小时最多净流出投入的一半，价格只能在参考价的 1/10 到 10 倍之间。可以在高级参数里改。",
+"bk.noCeil": "这一行还没设速率限额，下单钥匙和平台托管签的报价现在都不能成交。请在高级参数里设一个。",
+"pc.srcCurveShort": "库存曲线",
+"pc.srcCexShort": "交易所价格",
+"pc.srcPancakeShort": "PancakeSwap 均价",
+"pc.srcCurveTip": "适合新币。从开盘价开始，只有这一行真的成交了价格才会动：有人买走币就涨，卖给你就跌。别人挂单、刷小单都拉不动价格。",
+"pc.srcCexTip": "跟随币安、OKX、Bybit、Gate 的价格，取几家的中间值，单家插针不受影响。取不到价格超过 1 分钟会自动撤单。",
+"pc.srcPancakeTip": "跟随 PancakeSwap 池子最近 10 分钟的平均价格，一个区块里的砸盘拉盘拖不动。取不到价格超过 1 分钟会自动撤单。",
+"bk.report": "做市报告",
+"bk.rpDays": "{n} 天",
+"bk.dataTitle": "做市数据",
+"pc.tabApi": "③ API",
+"pc.tabData": "④ 数据",
+"mk.bindTitle": "这个 API Key 怎么用",
+"mk.bind1": "Key 绑定签名申领的那个钱包地址。资金地址申领的 Key，可以为这个地址下所有行报价，不是按行单独领。",
+"mk.bind2": "每个钱包地址只有一个 Key。重新创建会替换旧 Key，旧 Key 立即失效。",
+"mk.bind3": "Key 只负责让机器人连上报价接口，并且只认你填的 IP，不能提现，也不能动资金。",
+"mk.bind4": "想让机器人不碰资金钱包的私钥：在「做市」里新建一行，选「我的机器人 / API」，填机器人钱包地址。然后连接机器人钱包，在本页用它自己申领 Key。这个 Key 只能为登记过它的那几行报价。",
+"mk.bind5": "机器人钱包的报价要能成交，这一行必须设好速率限额。价带是可选的保护，建议也设上，见下面的接入状态。",
+"mk.readyTitle": "各行接入状态",
+"mk.colSigner": "谁来签名",
+"mk.selfSign": "资金地址本人",
+"mk.yes": "已设置",
+"mk.no": "未设置",
+"mk.readyHint": "机器人和平台托管的报价，必须设了速率限额才能成交；价带是可选保护，不设就不限制价格。",
+"bk.dataAvg": "各行平均",
+"bk.rpPnlShort": "多赚",
+"bk.rpPnl": "比一直拿着多赚",
+"bk.rpVolume": "成交额",
+"bk.rpFills": "{n} 笔",
+"bk.rpUptime": "在线率",
+"bk.rpSpread": "平均价差 {v}%",
+"bk.rpFees": "手续费",
+"bk.rpHint": "多赚的钱 = 每笔成交按现在的价格重新算，和一直拿着币不动相比的差额，已扣手续费；和中途追加、撤出多少钱无关。",
+"bk.rpFail": "做市报告暂时读不到，请稍后再试。",
+"bk.multDown": "你的挂单倍数暂时降回了 1 倍：最近被吃到的报价里，约 {p}% 的展示量按真实资金吃不到。补足资金后联系平台即可恢复 {x} 倍。",
+"bk.rbTitle": "{m} 做市返还",
+"bk.rbTier": "已达到{n}，返还 {p}% 挂单费",
+"bk.rbNone": "还未达标",
+"bk.rbUptime": "在线率 {v}% / 需要 {g}%",
+"bk.rbSpread": "平均价差 {v}% / 不超过 {g}%",
+"bk.rbDepth": "平均深度 {v} U / 需要 {g} U",
+"bk.rbNext": "三条都达到就是{n}，返还当月 {p}% 的挂单费。月底统计，次月发放。",
+"bk.rbTop": "已经是最高档（{n}，返还 {p}%），保持到月底即可。",
+"bk.wbnbNew": "做市用的是 WBNB。确认时会自动把不够的部分从 BNB 换成 WBNB（多签一次），并给手续费留 0.003 BNB。",
+"bk.wbnbWallet": "这一行用的是钱包里的 WBNB。投入额超过 WBNB 余额时，会自动从 BNB 换出不够的部分。",
+"bk.wbnbDeposit": "存入的是 WBNB，钱包里 WBNB 不够时会自动从 BNB 换。取回到账的是 WBNB，可以在账户页一键换回 BNB。",
+  "bk.openPrice": "参考价",
+  "bk.openPriceHint": "平台托管按这个价格开始报价，之后可以改成跟随币安或 OKX。",
+  "bk.create": "创建",
+  "bk.created": "已新建这一行。",
+  "bk.needPair": "请先选交易对。",
+  "bk.startMM": "开始做市",
+  "pc.hs.not_hosted": "这一行已不是平台托管",
+});
+Object.assign(I18N.en, {
+  "mk.stepBook": "Register your bot's wallet",
+  "mk.stepBookTip": "When you create a book under Market making, choose My bot / API and enter the bot's wallet address and a price band. For an existing book, open its settings to register it. The key can only sign quotes and orders for that book. It cannot withdraw or touch other books.",
+  "mk.toBooks": "Register",
+  "bk.pageTitle": "Market making & API",
+  "bk.pageSub": "List a token, then run market making per pair: who quotes and how much to put in. Each book is managed on its own.",
+  "bk.toKeys": "API keys",
+  "bk.tab": "② Market making",
+  "bk.owner": "Funding wallet",
+  "bk.new": "New book",
+  "bk.none": "No market making yet. Click \"New book\", pick a pair and who quotes to get started.",
+  "bk.danger": "Emergency",
+  "bk.dangerHint": "Freeze all market making for this wallet",
+  "pc.booksEmptyTitle": "My books",
+  "pc.booksEmptyText": "Connect your wallet to run market making per pair, set funds and choose who quotes.",
+  "bk.whoPlatform": "Platform hosted",
+  "bk.whoOther": "Delegated maker",
+  "bk.whoBot": "My bot",
+  "bk.whoSelf": "I sign myself",
+  "bk.who.platform": "Platform hosted",
+  "bk.who.bot": "My bot / API",
+  "bk.who.self": "I sign myself",
+  "bk.stFrozen": "Wallet frozen",
+  "bk.stPausedMe": "Paused",
+  "bk.stPausedHost": "Paused by platform",
+  "bk.stQuoting": "Quoting · {n} quotes",
+  "bk.stNoFunds": "No funds",
+  "bk.stIdle": "No quotes",
+  "bk.short": "Wallet balance short",
+  "bk.pause": "Pause",
+  "bk.resume": "Resume",
+  "bk.settings": "Settings",
+  "bk.pausing": "Please confirm the pause in your wallet…",
+  "bk.resuming": "Please confirm in your wallet…",
+  "bk.paused": "This book is paused. Your other books are not affected.",
+  "bk.resumed": "Resumed. Quotes signed before the pause are void; the quoting program will post new ones.",
+  "bk.warnBalance": "Your wallet holds {n} less {sym} than you assigned to your books, so some quotes will fail to fill. Add {sym} back or lower one book's funds.",
+  "bk.warnAllowance": "The {sym} allowance to the exchange is {n} below what you assigned to your books, so some quotes will fail to fill. Click \"Save funds\" on any book to top up the allowance.",
+  "bk.multOn": "You are a registered market maker with a {x}x quote multiplier: displayed depth is scaled up, fills still use real funds.",
+  "bk.secInvWallet": "Funds (kept in your wallet)",
+  "bk.secInvDeposit": "Funds (held in the contract)",
+  "bk.walletHint": "The most this book can spend. Round trips do not use it up, and the spread you earn stays in the book.",
+  "bk.depositHint": "Funds deposited here are used only by this book. You can withdraw them to your wallet at any time.",
+  "bk.saveInv": "Save funds",
+  "bk.useAll": "Use all remaining",
+  "bk.deposit": "Deposit",
+  "bk.withdraw": "Withdraw",
+  "bk.secWho": "Who quotes",
+  "bk.platformHint": "Once hosted, the platform program posts quotes for this book. It can only quote; it cannot move your funds.",
+  "bk.toPlatform": "Hand over to the platform",
+  "bk.platformOn": "This book is now hosted by the platform. Pick a strategy to start.",
+  "bk.noSigner": "No signing key registered yet.",
+  "bk.signerPh": "Bot or API wallet address 0x…",
+  "bk.days": "days",
+  "bk.addSigner": "Register",
+  "bk.until": "Expires {d}",
+  "bk.revoke": "Revoke",
+  "bk.bandNewHint": "Your bot can only quote inside this price range, so a leaked key cannot be used to post absurd prices. It is pre-filled with 1/10 to 10 times the current price; you can narrow it.",
+  "bk.needBand": "Please enter both a lower and an upper price for the band.",
+  "bk.curPrice": "Current price: {p} {q}",
+  "bk.curPriceNone": "No current price is available yet. Please check it yourself before filling in the band.",
+  "bk.bandHint": "Bots and platform hosting can only quote inside this range, so a leaked key cannot be used to post absurd prices. Without it there is no price restriction. You can change it any time.",
+  "bk.noBand": "This book has no price band, so quotes from your bot or platform hosting have no price restriction. We recommend setting and saving one below, in case a key is leaked.",
+  "bk.botNewHint": "Enter the wallet address your bot uses to sign quotes (not the funding wallet). It is registered when the book is created, and can only sign quotes for this book. It cannot withdraw or touch other books.",
+  "bk.botHint": "This key can only sign quotes and orders for this book. It cannot withdraw and cannot touch other books. Use it to get an API key:",
+  "bk.toApi": "Get an API key",
+  "bk.otherOp": "This book is delegated to {a}.",
+  "bk.selfHint": "Sign quotes with the funding wallet itself (for your own programs).",
+  "bk.advHint": "Rate limit, void open quotes",
+  "bk.band": "Price band",
+  "bk.low": "Low",
+  "bk.high": "High",
+  "bk.noLimit": "No limit",
+  "bk.saveBand": "Save band",
+  "bk.limit": "Rate limit (net outflow)",
+  "bk.limitHint": "The most that can flow out, net, in each period. Round trips offset each other, so normal market making does not hit it; if a key leaks it caps the loss. Required before a delegated key can take orders with this book.",
+  "bk.hours": "hours",
+  "bk.saveLimit": "Save limit",
+  "bk.clearLimit": "Remove limit",
+  "bk.void": "Void open quotes",
+  "bk.voidHint": "Every quote this book has signed up to now stops working. New quotes are valid after about 6 seconds.",
+  "bk.voidBtn": "Void all",
+  "bk.revokeHost": "Revoke platform hosting",
+  "bk.unhostAsk": "Once stopped, the platform no longer quotes for this book. Your funds stay where they are. Stop now?",
+  "bk.unopAsk": "Revoking voids every quote this book signed before, and the platform (or delegated maker) can no longer quote for it. Revoke now?",
+  "bk.opRevoked": "Revoked. Earlier quotes for this book are void.",
+  "bk.unsignAsk": "Once revoked, this key can no longer quote for this book, and the book's earlier quotes are voided too. Revoke now?",
+  "bk.signerAdded": "Signing key registered.",
+  "bk.signerRevoked": "Signing key revoked.",
+  "bk.badSigner": "Enter a valid wallet address (0x followed by 40 characters).",
+  "bk.signerSelf": "The funding wallet can sign quotes without registering.",
+  "bk.badDays": "Enter a validity between 1 and 3650 days.",
+  "bk.badAmount": "Enter a valid amount.",
+  "bk.needAmount": "Enter how much to put in.",
+  "bk.overWithdraw": "You cannot withdraw more than this book holds.",
+  "bk.badBand": "The low price cannot be above the high price.",
+  "bk.badWindow": "Enter a period between 1 minute and 30 days, in hours (for example 1 or 0.5).",
+  "bk.invSaved": "Funds for this book saved.",
+  "bk.deposited": "Deposited.",
+  "bk.withdrawn": "Withdrawn to your wallet.",
+  "bk.bandSaved": "Price band saved.",
+  "bk.limitSaved": "Rate limit saved.",
+  "bk.limitCleared": "Rate limit removed.",
+  "bk.voided": "Earlier quotes for this book are void.",
+  "bk.stApprove": "Please confirm the {sym} approval in your wallet…",
+  "bk.stConfirm": "Please confirm in your wallet…",
+  "bk.stCreate": "Please confirm the new book in your wallet…",
+  "bk.stDeposit": "Please confirm the deposit in your wallet…",
+  "bk.freeze": "Freeze all market making",
+  "bk.unfreeze": "Unfreeze",
+  "bk.freezeHint": "Use this if a key leaks or funds look wrong: every book of this wallet stops at once, including your own bots. Only you can unfreeze, and quotes signed before that become void.",
+  "bk.frozenNow": "All market making for this wallet is frozen.",
+  "bk.freezeAsk": "Freezing stops every book of this wallet at once, including your own bots. Freeze now?",
+  "bk.frozenDone": "All market making frozen.",
+  "bk.unfrozenDone": "Unfrozen. Earlier quotes are void; the quoting programs will post new ones.",
+  "bk.newTitle": "New book",
+  "bk.pair": "Pair",
+  "bk.funding": "Where the funds stay",
+  "bk.fundWallet": "In my wallet",
+  "bk.fundDeposit": "In the contract",
+  "bk.fundWalletTip": "Funds never leave your wallet; you only approve the exchange contract. If you move funds out, quotes beyond what is left will fail to fill.",
+  "bk.fundDepositTip": "Funds are deposited into the exchange contract for this book only, so fills always succeed. Withdraw at any time.",
+  "bk.amount": "Funds to put in",
+  "bk.walletHas": "Wallet: {b} {sym}, {q} USDT",
+"bk.idRace": "The book was created, but its number is not the one we expected. You may have created another book in a second tab at the same time. Please refresh and check the funds and quoting setup of each book.",
+"bk.guardNoFunds": "This book has no funds yet, so no rate limit will be set this time. After you add funds, please set one under advanced settings, otherwise quotes signed by a signer key or by platform hosting cannot fill.",
+"bk.guardNoRef": "We cannot get a reference price for this token right now, so no price band will be set this time. Please set one later under advanced settings.",
+"bk.guardNote": "When you hand a book to platform hosting or add a signer key, default protection is set at the same time: at most half of the funds can flow out per hour, and prices must stay between 1/10 and 10 times the reference price. You can change this under advanced settings.",
+"bk.noCeil": "This book has no rate limit yet, so quotes signed by a signer key or by platform hosting cannot fill. Please set one under advanced settings.",
+"pc.srcCurveShort": "Inventory curve",
+"pc.srcCexShort": "Exchange price",
+"pc.srcPancakeShort": "PancakeSwap average",
+"pc.srcCurveTip": "Best for new tokens. Starts at the opening price and only moves when this book actually trades: the price rises when people buy from you and falls when they sell to you. Other orders and tiny trades cannot move it.",
+"pc.srcCexTip": "Follows Binance, OKX, Bybit and Gate and uses the middle value, so a spike on one exchange does not matter. If no price is available for more than a minute, your orders are pulled automatically.",
+"pc.srcPancakeTip": "Follows the PancakeSwap pool's average price over the last 10 minutes, so a pump or dump inside one block cannot drag it. If no price is available for more than a minute, your orders are pulled automatically.",
+"bk.report": "Market-making report",
+"bk.rpDays": "{n}d",
+"bk.dataTitle": "Market-making data",
+"pc.tabApi": "③ API",
+"pc.tabData": "④ Data",
+"mk.bindTitle": "How this API key works",
+"mk.bind1": "The key is tied to the wallet that signed to issue it. A key issued by the funding address can quote for every book under that address; you do not get one per book.",
+"mk.bind2": "Each wallet address has one key. Creating a new one replaces the old key, which stops working immediately.",
+"mk.bind3": "The key only lets your bot reach the quote interface, and only from the IPs you list. It cannot withdraw or move funds.",
+"mk.bind4": "To keep your bot away from the funding wallet's private key: in Market making, create a book, choose My bot / API and enter the bot wallet address. Then connect the bot wallet and issue its own key on this page. That key can only quote for the books that registered it.",
+"mk.bind5": "For a bot wallet's quotes to fill, the book must have a rate limit set. A price band is an optional safeguard that we recommend; see the status below.",
+"mk.readyTitle": "Status of each book",
+"mk.colSigner": "Signer",
+"mk.selfSign": "Funding address",
+"mk.yes": "Set",
+"mk.no": "Not set",
+"mk.readyHint": "Quotes from a bot or platform hosting only fill once a rate limit is set. The price band is optional; without it there is no price restriction.",
+"bk.dataAvg": "Average across books",
+"bk.rpPnlShort": "Gain",
+"bk.rpPnl": "Gain vs just holding",
+"bk.rpVolume": "Volume",
+"bk.rpFills": "{n} fills",
+"bk.rpUptime": "Uptime",
+"bk.rpSpread": "Avg spread {v}%",
+"bk.rpFees": "Fees",
+"bk.rpHint": "Gain vs holding revalues every fill at today's price and compares it with simply keeping the tokens, after fees. Adding or withdrawing funds does not change it.",
+"bk.rpFail": "The report is not available right now. Please try again later.",
+"bk.multDown": "Your quote multiplier is back to 1x for now: about {p}% of the size shown in your recent filled quotes could not be filled with your real funds. Top up and contact us to restore {x}x.",
+"bk.rbTitle": "Market-making rebate for {m}",
+"bk.rbTier": "{n} reached: {p}% of maker fees back",
+"bk.rbNone": "Not qualified yet",
+"bk.rbUptime": "Uptime {v}% / need {g}%",
+"bk.rbSpread": "Avg spread {v}% / at most {g}%",
+"bk.rbDepth": "Avg depth {v} U / need {g} U",
+"bk.rbNext": "Meet all three to reach {n} and get {p}% of this month's maker fees back. Counted at month end and paid the following month.",
+"bk.rbTop": "You are at the top tier ({n}, {p}% back). Keep it up until month end.",
+"bk.wbnbNew": "Market making uses WBNB. When you confirm, any shortfall is converted from BNB to WBNB automatically (one extra signature), and 0.003 BNB is kept for network fees.",
+"bk.wbnbWallet": "This row uses the WBNB in your wallet. If the amount you set is more than your WBNB balance, the difference is converted from BNB automatically.",
+"bk.wbnbDeposit": "Deposits are made in WBNB. If you do not have enough WBNB, the difference is converted from BNB automatically. Withdrawals arrive as WBNB, which you can convert back to BNB on the Account page.",
+  "bk.openPrice": "Reference price",
+  "bk.openPriceHint": "Platform hosting starts quoting around this price. You can switch to Binance or OKX prices later.",
+  "bk.create": "Create",
+  "bk.created": "New book created.",
+  "bk.needPair": "Pick a pair first.",
+  "bk.startMM": "Start market making",
+  "pc.hs.not_hosted": "This book is no longer platform hosted",
+});
 
 const pub = createPublicClient({ transport: http(CONFIG.rpc), pollingInterval: 1000 });
 let wallet = null;
@@ -2219,32 +2593,55 @@ async function loadAcctAssets() {
       const pid = BigInt(p.pairId);
       const [w, vb, vq, pb, pq] = await Promise.all([
         rd(p.base, erc20Abi, 'balanceOf', [account]),
-        rd(CONFIG.vault, vaultAbi, 'availableOf', [account, pid, p.base]),
-        rd(CONFIG.vault, vaultAbi, 'availableOf', [account, pid, CONFIG.quoteToken]),
+        CONFIG.vault ? rd(CONFIG.vault, vaultAbi, 'availableOf', [account, pid, p.base]) : Promise.resolve(0n),
+        CONFIG.vault ? rd(CONFIG.vault, vaultAbi, 'availableOf', [account, pid, CONFIG.quoteToken]) : Promise.resolve(0n),
         Promise.resolve(0n), Promise.resolve(0n),
       ]);
       const bd = Number(p.baseDecimals ?? 18);
       return { p, bd, wallet: Number(isWbnb(p.base) ? w + bnbW : w) / 10 ** bd, vb: Number(vb) / 10 ** bd, vq: Number(vq) / 10 ** qDec, pb: Number(pb) / 10 ** bd, pq: Number(pq) / 10 ** qDec };
     }),
   ]);
+
+  const books = [];
+  if (CONFIG.settler) try {
+    const n = Math.min(50, Number(await pub.readContract({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'bookCount', args: [account] })));
+    for (let i = 1; i <= n; i += 10) {
+      const ids = Array.from({ length: Math.min(10, n - i + 1) }, (_, k) => i + k);
+      const got = await Promise.all(ids.map((id) => pub.readContract({ address: CONFIG.settler, abi: acctBookAbi, functionName: 'getBook', args: [account, id] }).then((b) => ({ id, b })).catch(() => null)));
+      for (const x of got) if (x && BigInt(x.b.pairId) > 0n && (x.b.invBase > 0n || x.b.invQuote > 0n)) books.push(x);
+    }
+  } catch {}
+  const bookDep = new Map();
+  let usdtBook = 0;
   const open = myOrders.filter((o) => o.status === 'open');
   const lockOf = (pid, side) => open.filter((o) => String(o.pairId) === String(pid) && o.side === side);
 
   const rows = [];
   let usdtLock = 0, usdtVault = 0;
   acctVault = [];
+  for (const { id, b } of books) {
+
+    const pid = String(b.pairId), p = pairById(pid) || (allPairs || []).find((x) => String(x.pairId) === pid);
+    if (!p) continue;
+    const bd = Number(p.baseDecimals ?? 18);
+    const base = Number(b.invBase) / 10 ** bd, quote = Number(b.invQuote) / 10 ** qDec;
+    const dep = Number(b.funding) === 0;
+    if (dep) { bookDep.set(pid, (bookDep.get(pid) ?? 0) + base); usdtBook += quote; }
+    acctVault.push({ pairId: pid, sym: pairById(pid) ? pairSym(pid) : `${p.baseSymbol || '?'}/${p.quoteSymbol || 'USDT'}`, base, quote, pb: 0, pq: 0, bs: p.baseSymbol || '', kind: dep ? 'deposit' : 'wallet', book: id });
+  }
   for (const x of per) {
     const pid = x.p.pairId, price = midOf(pid);
     const lockB = lockOf(pid, 'sell').reduce((a, o) => a + Number(o.remainingBaseQty) / 10 ** x.bd, 0);
     usdtLock += lockOf(pid, 'buy').reduce((a, o) => a + (Number(o.remainingBaseQty) / 10 ** x.bd) * o.price * (1 + (x.p.takerFeeBps ?? 30) / 10000), 0);
     usdtVault += x.vq + x.pq;
-    const tot = x.wallet + lockB + x.vb + x.pb;
+    const inBook = bookDep.get(String(pid)) ?? 0;
+    const tot = x.wallet + lockB + x.vb + x.pb + inBook;
     if (x.vb + x.vq + x.pb + x.pq > 0) acctVault.push({ pairId: pid, sym: pairSym(pid), base: x.vb, quote: x.vq, pb: x.pb, pq: x.pq, bs: x.p.baseSymbol || '' });
-    if (tot > 0) rows.push({ sym: x.p.baseSymbol || '?', pid, wallet: x.wallet, lock: lockB, vault: x.vb + x.pb, tot, value: tot * price, dp: 4, logo: { baseSym: x.p.baseSymbol, logo: (_marketCache || []).find((r) => String(r.pairId) === String(pid))?.logo } });
+    if (tot > 0) rows.push({ sym: x.p.baseSymbol || '?', pid, wallet: x.wallet, lock: lockB, vault: x.vb + x.pb, book: inBook, tot, value: tot * price, dp: 4, logo: { baseSym: x.p.baseSymbol, logo: (_marketCache || []).find((r) => String(r.pairId) === String(pid))?.logo } });
   }
   const uw = Number(usdtW) / 10 ** qDec;
-  const ut = uw + usdtLock + usdtVault;
-  rows.unshift({ sym: 'USDT', pid: null, wallet: uw, lock: usdtLock, vault: usdtVault, tot: ut, value: ut, dp: 2, logo: { baseSym: 'U' } });
+  const ut = uw + usdtLock + usdtVault + usdtBook;
+  rows.unshift({ sym: 'USDT', pid: null, wallet: uw, lock: usdtLock, vault: usdtVault, book: usdtBook, tot: ut, value: ut, dp: 2, logo: { baseSym: 'U' } });
 
   if (!list.some((p) => isWbnb(p.base))) {
     const bw = Number(bnbW) / 1e18, bp = 0;
@@ -2254,7 +2651,7 @@ async function loadAcctAssets() {
   if ($('acctValue')) $('acctValue').textContent = fmt(total, 2);
   el.innerHTML = rows.map((r) => `<div class="as-row">
     <div class="as-id">${logoHtml(r.logo)}<div><b>${esc(r.sym)}</b><span>${r.noVal ? '' : `≈ ${fmt(r.value, 2)} USDT`}</span></div><b class="as-tot">${fmt(r.tot, r.dp)}</b></div>
-    <div class="as-break"><span><i>${esc(t('pa.wallet'))}</i>${fmt(r.wallet, r.dp)}</span><span><i>${esc(t('pa.locked'))}</i>${fmt(r.lock, r.dp)}</span>${r.vault > 0 ? `<span><i>${esc(t('pa.vault'))}</i>${fmt(r.vault, r.dp)}</span>` : ''}</div>
+    <div class="as-break"><span><i>${esc(t('pa.wallet'))}</i>${fmt(r.wallet, r.dp)}</span><span><i>${esc(t('pa.locked'))}</i>${fmt(r.lock, r.dp)}</span>${r.vault > 0 ? `<span><i>${esc(t('pa.vault'))}</i>${fmt(r.vault, r.dp)}</span>` : ''}${r.book > 0 ? `<span><i>${esc(t('pa.book'))}</i>${fmt(r.book, r.dp)}</span>` : ''}</div>
     ${r.sym === 'BNB' && WBNB_ADDR ? `<div class="as-act"><a href="#" data-unwrap="1">${esc(t('wrap.unwrap'))}</a></div>` : ''}
     ${r.pid ? `<div class="as-act"><a href="/trade/${esc(pairSlug(r.pid))}" data-route>${esc(t('acct.trade'))}</a><a href="/swap" data-route>${esc(t('nav.swap'))}</a><a href="/pool" data-route>${esc(t('home.qkPool'))}</a></div>` : ''}
   </div>`).join('');
@@ -2298,7 +2695,7 @@ function renderAcctLiq() {
   const el = $('acctLiq'); if (!el) return;
   el.innerHTML = acctVault.length ? acctVault.map((v) => `<div class="as-row">
     <div class="as-id"><div><b>${esc(v.sym)}</b><span>≈ ${fmt(v.base * midOf(v.pairId) + v.quote + v.pb * midOf(v.pairId) + v.pq, 2)} USDT</span></div></div>
-    <div class="as-break"><span><i>${esc(t('acct.vaultAvail'))}</i>${fmt(v.base, 4)} ${esc(v.bs)} · ${fmt(v.quote, 2)} USDT</span>
+    <div class="as-break"><span><i>${esc(v.kind ? `${t('acct.bookN').replace('{n}', v.book)} · ${t(v.kind === 'deposit' ? 'acct.bookDeposit' : 'acct.bookWallet')}` : t('acct.vaultAvail'))}</i>${fmt(v.base, 4)} ${esc(v.bs)} · ${fmt(v.quote, 2)} USDT</span>
       ${v.pb + v.pq > 0 ? `<span><i>${esc(t('acct.vaultPending'))}</i>${fmt(v.pb, 4)} ${esc(v.bs)} · ${fmt(v.pq, 2)} USDT</span>` : ''}</div>
     <div class="as-act"><a href="/pool/fund" data-route>${esc(t('acct.manage'))}</a><a href="/trade/${esc(pairSlug(v.pairId))}" data-route>${esc(t('acct.trade'))}</a></div>
   </div>`).join('') : `<p class="empty">${esc(t('acct.noLiq'))} <a href="/pool" data-route>${esc(t('home.qkPool'))}</a></p>`;
@@ -2714,22 +3111,22 @@ function renderTradeNotice() {
   el.innerHTML = lines.map((l) => `<p>${esc(l)}</p>`).join('');
 }
 
+let selectSeq = 0;
 async function selectPair(pairId) {
+  const seq = ++selectSeq;
   curPair = pairs.find((p) => p.pairId === pairId) ?? pairs[0];
   if (!curPair) return;
   renderTradeNotice();
+  liveTicks = []; liveTickPair = null;
   depthStep = null;
 
   for (const id of ['price', 'qty', 'total']) { const el = $(id); if (el) el.value = ''; }
-  await loadDecimals();
-  await refreshBook();
-  await refreshTrades();
-  await refreshCandles();
-  await refreshBalances();
-  await refreshOrders();
 
-  await refreshReferral();
-  renderTradeMkts();
+  for (const f of [loadDecimals, refreshBook, refreshTrades, refreshCandles, refreshBalances, refreshOrders, refreshReferral]) {
+    if (seq !== selectSeq) return;
+    await f();
+  }
+  if (seq === selectSeq) renderTradeMkts();
 }
 
 const _chainDec = new Map();
@@ -2752,27 +3149,44 @@ async function pairDecOk(pair) {
 }
 
 async function loadDecimals() {
-  try {
-    decimalsBase = Number(await pub.readContract({ address: curPair.base, abi: erc20Abi, functionName: 'decimals' }));
-    decimalsQuote = Number(await pub.readContract({ address: curPair.quote, abi: erc20Abi, functionName: 'decimals' }));
-  } catch {
-    decimalsBase = 18;
-    decimalsQuote = 18;
-  }
 
-  curPair.sdxBuyBps = 0;
-  curPair.sdxSellBps = 0;
-  curPair.sdxDeclared = false;
+  const p = curPair;
+  let b, q;
+  try {
+    [b, q] = await Promise.all([chainDecimals(p.base), chainDecimals(p.quote)]);
+    p.decUnverified = false;
+  } catch {
+    b = Number(p.baseDecimals ?? 18); q = Number(p.quoteDecimals ?? 18);
+    p.decUnverified = true;
+  }
+  if (curPair !== p) return;
+  decimalsBase = b;
+  decimalsQuote = q;
+
+  p.sdxBuyBps = 0;
+  p.sdxSellBps = 0;
+  p.sdxDeclared = false;
   try {
     const r = await pub.readContract({
-      address: curPair.base,
+      address: p.base,
       abi: parseAbi(['function sordexTax() view returns (uint16,uint16,address)']),
       functionName: 'sordexTax',
     });
-    curPair.sdxBuyBps = Number(r[0]) || 0;
-    curPair.sdxSellBps = Number(r[1]) || 0;
-    curPair.sdxDeclared = true;
+    p.sdxBuyBps = Number(r[0]) || 0;
+    p.sdxSellBps = Number(r[1]) || 0;
+    p.sdxDeclared = true;
   } catch {}
+}
+
+async function tradeDecOk(pair) {
+  if (!(await pairDecOk(pair))) return false;
+  try {
+    const [b, q] = await Promise.all([chainDecimals(pair.base), chainDecimals(pair.quote)]);
+    if (pair === curPair) { decimalsBase = b; decimalsQuote = q; pair.decUnverified = false; }
+    return true;
+  } catch {
+    return pair !== curPair || (decimalsBase === Number(pair.baseDecimals) && decimalsQuote === Number(pair.quoteDecimals));
+  }
 }
 
 async function refreshBook() {
@@ -2795,7 +3209,9 @@ async function refreshBook() {
 let candles = [];
 let chartBucket = 120;
 let lwTfSec = 900;
-let chartMode = 'chart';
+let chartMode = 'live';
+let liveTicks = [];
+let liveTickPair = null;
 let candleStyle = 'candle';
 let chartCollapsed = false;
 function applyChartCollapsed() {
@@ -2865,6 +3281,21 @@ function lwTheme() {
   };
 }
 
+const _p2 = (n) => String(n).padStart(2, '0');
+function lwTickFmt(time, type) {
+  const d = new Date(time * 1000);
+  if (type === 0) return String(d.getFullYear());
+  if (type === 1) return `${_p2(d.getMonth() + 1)}-01`;
+  if (type === 2) return `${_p2(d.getMonth() + 1)}-${_p2(d.getDate())}`;
+  return `${_p2(d.getHours())}:${_p2(d.getMinutes())}` + (lwTfSec < 60 ? `:${_p2(d.getSeconds())}` : '');
+}
+function lwCrossFmt(time) {
+  const d = new Date(time * 1000);
+  const day = `${_p2(d.getMonth() + 1)}-${_p2(d.getDate())}`;
+  if (lwTfSec >= 86400) return `${d.getFullYear()}-${day}`;
+  return `${day} ${_p2(d.getHours())}:${_p2(d.getMinutes())}` + (lwTfSec < 60 ? `:${_p2(d.getSeconds())}` : '');
+}
+
 function lwEnsure() {
   const host = $('lwChart');
   if (!host || !window.LightweightCharts) return false;
@@ -2874,9 +3305,9 @@ function lwEnsure() {
     autoSize: true,
     layout: th.layout, grid: th.grid,
     rightPriceScale: { borderColor: th.border, scaleMargins: { top: 0.08, bottom: 0.22 } },
-    timeScale: { borderColor: th.border, timeVisible: true, secondsVisible: false, rightOffset: 6 },
+    timeScale: { borderColor: th.border, timeVisible: true, secondsVisible: false, rightOffset: 6, tickMarkFormatter: lwTickFmt },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-    localization: { locale: lang === 'zh' ? 'zh-CN' : 'en-US' },
+    localization: { locale: lang === 'zh' ? 'zh-CN' : 'en-US', timeFormatter: lwCrossFmt },
   });
   lwSeries = lwChart.addCandlestickSeries({
     upColor: th.up, downColor: th.down, borderUpColor: th.up, borderDownColor: th.down, wickUpColor: th.up, wickDownColor: th.down,
@@ -2900,13 +3331,20 @@ function lwPriceFormat() {
   return { type: 'price', precision: dp, minMove: tk > 0 ? tk : 1 / 10 ** dp };
 }
 
+let lwLastSigs = null, lwLastCtx = '';
 async function refreshLwChart() {
   const plot = document.querySelector('#chartPanel .t-plot');
   if (!plot) return;
   const wantLw = chartMode === 'chart';
-  plot.classList.toggle('lw-on', wantLw);
-  if (!wantLw) { drawChart(); return; }
+  if (chartMode === 'live') refreshLiveHist();
+  if (!wantLw) { plot.classList.remove('lw-on'); drawChart(); return; }
   if (!curPair || !lwEnsure()) return;
+
+  if (lwPairId !== curPair.pairId && lwSeries) {
+    try { lwSeries.setData([]); lwSeries.setMarkers([]); lwVol.setData([]); } catch {}
+    lwLastSigs = null; lwLastCtx = '';
+    plot.classList.remove('lw-on');
+  }
   await lwSyncClock();
 
   let raw = [];
@@ -2914,7 +3352,12 @@ async function refreshLwChart() {
     const r = await fetch(`${CONFIG.apiBase}/candles?pairId=${curPair.pairId}&limit=5000&bucketBlocks=20`);
     raw = (await r.json()).candles ?? [];
   } catch { return; }
-  if (!raw.length) { plot.classList.remove('lw-on'); lwDataKey = ''; drawChart(); return; }
+  if (!raw.length) {
+    lwDataKey = ''; lwLastSigs = null; lwLastCtx = '';
+    try { lwSeries.setData([]); lwSeries.setMarkers([]); lwVol.setData([]); } catch {}
+    if (plot.classList.contains('lw-on')) { plot.classList.remove('lw-on'); drawChart(); }
+    return;
+  }
   plot.classList.add('lw-on');
   const step = lwTfSec;
   const m = new Map();
@@ -2936,12 +3379,31 @@ async function refreshLwChart() {
   if (lwPairId !== curPair.pairId) { lwSeries.applyOptions({ priceFormat: lwPriceFormat() }); }
   const th = lwTheme();
   const flatCol = getTheme() === 'light' ? '#c3cad4' : '#3a4352';
-  lwSeries.setData(filled.map((b) => b.v === 0 && b.open === b.close && b.high === b.low
+  const flatBar = (b) => b.v === 0 && b.open === b.close && b.high === b.low;
+  const candleOf = (b) => (flatBar(b)
     ? { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, color: flatCol, borderColor: flatCol, wickColor: flatCol }
-    : { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close }));
+    : { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
+  const volOf = (b) => ({ time: b.time, value: b.v, color: (b.close >= b.open ? th.up : th.down) + '66' });
+  const sigOf = (b) => `${b.time}|${b.open}|${b.high}|${b.low}|${b.close}|${b.v}`;
+  const sigs = filled.map(sigOf);
+  const prev = lwLastSigs, sameCtx = lwLastCtx === `${curPair.pairId}:${step}:${getTheme()}`;
+  lwLastCtx = `${curPair.pairId}:${step}:${getTheme()}`;
+  lwLastSigs = sigs;
 
-  try { lwSeries.setMarkers(filled.filter((b) => b.v > 0).map((b) => ({ time: b.time, position: 'belowBar', shape: 'circle', color: b.close >= b.open ? th.up : th.down, size: 0.6 }))); } catch {}
-  lwVol.setData(filled.map((b) => ({ time: b.time, value: b.v, color: (b.close >= b.open ? th.up : th.down) + '66' })));
+  let tail = -1;
+  if (sameCtx && prev && prev.length > 0 && sigs.length >= prev.length) {
+    let k = 0; while (k < prev.length && prev[k] === sigs[k]) k++;
+    if (k === prev.length && prev.length === sigs.length) tail = sigs.length;
+    else if (k >= prev.length - 1) tail = k;
+  }
+  if (tail === sigs.length) {
+
+  } else if (tail >= 0) {
+    for (let n = tail; n < filled.length; n++) { lwSeries.update(candleOf(filled[n])); lwVol.update(volOf(filled[n])); }
+  } else {
+    lwSeries.setData(filled.map(candleOf));
+    lwVol.setData(filled.map(volOf));
+  }
   const key = curPair.pairId + ':' + step;
   if (lwDataKey !== key) { lwChart.timeScale().fitContent(); lwDataKey = key; }
   lwPairId = curPair.pairId;
@@ -3090,7 +3552,8 @@ function renderBook() {
   }
   if ($('barLogo')) {
     const ml = (_marketCache || []).find((r) => String(r.pairId) === String(curPair?.pairId));
-    $('barLogo').innerHTML = logoHtml({ baseSym: curPair?.baseSymbol, logo: ml?.logo });
+    const lh = logoHtml({ baseSym: curPair?.baseSymbol, logo: ml?.logo });
+    if ($('barLogo').dataset.lh !== lh) { $('barLogo').innerHTML = lh; $('barLogo').dataset.lh = lh; }
   }
   if ($('tokenDetailsBtn') && curPair) $('tokenDetailsBtn').setAttribute('href', '/token/' + pairSlug(curPair.pairId));
 
@@ -3119,6 +3582,13 @@ function renderBook() {
       if ($('barUsd')) $('barUsd').textContent = `≈ $${fmt(mid, midDp)}`;
     }
     lastPrice = mid;
+    const pid = curPair?.pairId;
+    if (liveTickPair !== pid) { liveTicks = []; liveTickPair = pid; }
+    const now = Date.now(), lt = liveTicks[liveTicks.length - 1];
+    if (!lt || lt.p !== mid || now - lt.t > 5000) {
+      liveTicks.push({ t: now, p: mid });
+      if (liveTicks.length > 600) liveTicks.shift();
+    }
   }
   drawChart();
   prefillPrice();
@@ -3146,6 +3616,10 @@ function drawChart(cid, legendId) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
+  if (cid === 'chart' && chartMode === 'live') {
+    drawLive(ctx, w, h, legendId);
+    return;
+  }
   if (chartMode === 'depth' || (!candles.length && cid !== 'chart')) {
     drawDepth(ctx, w, h, legendId);
     return;
@@ -3267,6 +3741,101 @@ function drawChart(cid, legendId) {
 
   $(legendId).textContent =
     t('chart.source') + ` · ${candles.length} ` + t('chart.candles');
+}
+
+let liveWin = 86400;
+const LIVE_STEP = { 900: 60, 3600: 60, 14400: 60, 86400: 300, 604800: 1800 };
+let liveHist = [], liveHistKey = '', liveHistAt = 0, liveBefore = null;
+async function refreshLiveHist(force) {
+  if (!curPair) return;
+  const key = `${curPair.pairId}:${liveWin}`;
+  if (!force && key === liveHistKey && Date.now() - liveHistAt < 20000) return;
+  if (key !== liveHistKey) { liveHist = []; liveBefore = null; }
+  liveHistKey = key; liveHistAt = Date.now();
+  const pid = curPair.pairId, stale = () => key !== `${curPair?.pairId}:${liveWin}`;
+  try {
+    const step = LIVE_STEP[liveWin] || 300, to = Math.floor(Date.now() / 1000), from = to - liveWin;
+    const r = await fetch(`${CONFIG.apiBase}/price-history?pairId=${pid}&from=${from}&to=${to}&step=${step}`);
+    const j = r.ok ? await r.json() : null;
+    if (stale()) return;
+    if (j && ((j.points ?? []).length || j.before != null)) {
+
+      const nowMs = Date.now();
+      liveHist = j.points.map((k) => ({ t: Math.min((k.t + step) * 1000, nowMs), p: k.c }));
+      liveBefore = j.before ?? null;
+    } else {
+
+      await lwSyncClock();
+      if (!lwHeadTs || stale()) return;
+      const r2 = await fetch(`${CONFIG.apiBase}/candles?pairId=${pid}&limit=5000&bucketBlocks=20`);
+      const raw = (await r2.json()).candles ?? [];
+      if (stale()) return;
+      liveHist = raw.map((k) => ({ t: lwBlockToTs(k.t) * 1000, p: k.c }));
+      liveBefore = null;
+    }
+  } catch {}
+  if (chartMode === 'live') drawChart();
+}
+function drawLive(ctx, w, h, legendId) {
+  const el = $(legendId); if (el) el.textContent = '';
+  const now = Date.now(), t0 = now - liveWin * 1000;
+
+  let pts = [];
+  const firstTick = liveTicks.length ? liveTicks[0].t : Infinity;
+  const hist = liveHist.filter((q) => q.t < firstTick);
+  const before = hist.filter((q) => q.t < t0).pop();
+  const p0 = before ? before.p : liveBefore;
+  if (p0 != null) pts.push({ t: t0, p: p0 });
+  pts.push(...hist.filter((q) => q.t >= t0), ...liveTicks.filter((q) => q.t >= t0));
+  if (pts.length) pts.push({ t: now, p: pts[pts.length - 1].p });
+  if (pts.length < 2) {
+    ctx.fillStyle = '#8b95a5'; ctx.font = '13px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(t('chart.liveWait'), w / 2, h / 2); ctx.textAlign = 'left';
+    return;
+  }
+  const padL = 8, padR = 70, padT = 14, padB = 22;
+  const iw = w - padL - padR, ih = h - padT - padB;
+  let lo = Math.min(...pts.map((q) => q.p)), hi = Math.max(...pts.map((q) => q.p));
+  const span = (hi - lo) || hi * 0.002 || 1;
+  lo -= span * 0.15; hi += span * 0.15;
+  const tMin = Math.min(t0, pts[0].t);
+  const x = (q) => padL + ((q.t - tMin) / (now - tMin)) * iw;
+  const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * ih;
+  const cs = getComputedStyle(document.body);
+  const up = pts[pts.length - 1].p >= pts[0].p;
+  const col = (cs.getPropertyValue(up ? '--c-up' : '--c-down') || '').trim() || (up ? '#0cc595' : '#f6465d');
+  const dp = priceDp();
+  ctx.font = '11px monospace'; ctx.fillStyle = '#8b95a5'; ctx.strokeStyle = 'rgba(139,149,165,.18)'; ctx.lineWidth = 1;
+  ctx.textAlign = 'right';
+  for (let i = 0; i < 4; i++) {
+    const v = lo + ((hi - lo) * i) / 3, yy = y(v);
+    ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(w - padR, yy); ctx.stroke();
+    ctx.fillText(fmt(v, dp), w - 6, yy + 4);
+  }
+
+  ctx.fillStyle = '#8b95a5';
+  for (let i = 0; i < 5; i++) {
+    const tt = tMin + ((now - tMin) * i) / 4, d = new Date(tt);
+    const hm = `${_p2(d.getHours())}:${_p2(d.getMinutes())}`;
+    const s = liveWin > 86400 ? `${_p2(d.getMonth() + 1)}-${_p2(d.getDate())} ${hm}` : hm;
+    ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
+    ctx.fillText(s, padL + (iw * i) / 4 + (i === 0 ? 0 : i === 4 ? 0 : 0), h - 6);
+  }
+  ctx.textAlign = 'left';
+  const g = ctx.createLinearGradient(0, padT, 0, padT + ih);
+  g.addColorStop(0, 'rgba(139,149,165,.28)'); g.addColorStop(1, 'rgba(139,149,165,0)');
+  ctx.beginPath(); pts.forEach((q, i) => (i ? ctx.lineTo(x(q), y(q.p)) : ctx.moveTo(x(q), y(q.p))));
+  ctx.lineTo(x(pts[pts.length - 1]), padT + ih); ctx.lineTo(x(pts[0]), padT + ih); ctx.closePath();
+  ctx.fillStyle = g; ctx.fill();
+  ctx.beginPath(); pts.forEach((q, i) => (i ? ctx.lineTo(x(q), y(q.p)) : ctx.moveTo(x(q), y(q.p))));
+  ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
+  const last = pts[pts.length - 1], lx = x(last), ly = y(last.p);
+  ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(w - padR, ly); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2); ctx.fill();
+  const label = fmt(last.p, dp), lw = ctx.measureText(label).width + 10;
+  ctx.fillRect(w - padR + 2, ly - 9, lw, 18);
+  ctx.fillStyle = '#fff'; ctx.fillText(label, w - padR + 7, ly + 4);
 }
 
 function drawDepth(ctx, w, h, legendId) {
@@ -3548,7 +4117,7 @@ async function renderPairAssets() {
   const lockB = open.filter((o) => o.side === 'sell').reduce((a, o) => a + Number(o.remainingBaseQty) / 10 ** decimalsBase, 0);
   const lockQ = open.filter((o) => o.side === 'buy').reduce((a, o) => a + (Number(o.remainingBaseQty) / 10 ** decimalsBase) * o.price * (1 + (curPair.takerFeeBps ?? 30) / 10000), 0);
   let vB = 0, vQ = 0;
-  try {
+  if (CONFIG.vault) try {
     const [a, b] = await Promise.all([
       pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'availableOf', args: [account, BigInt(curPair.pairId), curPair.base] }),
       pub.readContract({ address: CONFIG.vault, abi: vaultAbi, functionName: 'availableOf', args: [account, BigInt(curPair.pairId), curPair.quote] }),
@@ -3596,7 +4165,8 @@ function balanceShortfall(price, qty) {
   const EPS = 1e-6;
   if (side === 'buy') {
     if (!(price > 0)) return null;
-    const feeBps = isTakerOrder(price) ? (curPair.takerFeeBps ?? 0) : (curPair.makerFeeBps ?? 0);
+
+    const feeBps = orderType === 'market' ? (curPair.takerFeeBps ?? 0) : Math.max(curPair.takerFeeBps ?? 0, curPair.makerFeeBps ?? 0);
     const need = price * qty * (1 + (feeBps + (curPair.buyTaxBps ?? 0)) / 10000);
     return need > lastBal.quote + EPS ? 'quote' : null;
   }
@@ -3713,17 +4283,21 @@ function fillPriceFromBook(price) {
 
 function cleanNumInput(el, maxDec) {
   const raw = el.value;
+
+  if (!el.dataset.biBound) { el.dataset.biBound = '1'; el.addEventListener('beforeinput', () => { el.dataset.lastOk = el.value; }); }
+  const bad = /-/.test(raw) ? 'num.noNegative' : /[eE]/.test(raw) ? 'num.noExp' : /[^0-9.,]/.test(raw) ? 'num.digitsOnly' : '';
+  if (bad) { el.value = el.dataset.lastOk ?? ''; el.dataset.badKey = bad; el.dataset.badAt = String(Date.now()); return t(bad); }
   let msg = '';
-  if (/-/.test(raw)) msg = t('num.noNegative');
-  else if (/[eE]/.test(raw)) msg = t('num.noExp');
-  else if (/[^0-9.,]/.test(raw)) msg = t('num.digitsOnly');
-  let v = raw.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+  let v = raw.replace(/,/g, '.').replace(/(\..*)\./g, '$1');
   const m = v.match(/^(\d*)\.(\d*)$/);
   if (m && maxDec >= 0 && m[2].length > maxDec) {
     v = maxDec > 0 ? m[1] + '.' + m[2].slice(0, maxDec) : m[1];
     if (!msg) msg = maxDec > 0 ? t('num.maxDec').replace('{n}', String(maxDec)) : t('num.noDec');
   }
   if (v !== raw) el.value = v;
+  el.dataset.lastOk = v;
+
+  if (!msg && el.dataset.badKey && Date.now() - Number(el.dataset.badAt || 0) < 5000) msg = t(el.dataset.badKey);
   return msg;
 }
 
@@ -3764,15 +4338,26 @@ function aliasPairs(list) {
 
 async function withSpare(token, bal) { return isWbnb(token) ? bal + (await nativeSpare()) : bal; }
 
-async function ensureWrapped(token, amount) {
+async function ensureWrapped(token, amount, say) {
   if (!isWbnb(token)) return;
   const have = await pub.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account] });
   if (have >= amount) return;
   const need = amount - have;
   if ((await nativeSpare()) < need) throw Object.assign(new Error('bnb-short'), { userMsg: t('wrap.short') });
-  try { setErr(t('wrap.wrapping')); } catch {}
+  try { (say || setErr)(t('wrap.wrapping')); } catch {}
   const h = await sendContractTx({ address: WBNB_ADDR, abi: wbnbAbi, functionName: 'deposit', args: [], value: need, account });
   await waitOk(h);
+}
+
+const NATIVE_TRADE = !!WBNB_ADDR && CONFIG.nativeTrade === true;
+async function nativeMode(payToken, outToken, need) {
+  if (!NATIVE_TRADE || !account) return null;
+  if (isWbnb(payToken)) {
+    const have = await pub.readContract({ address: payToken, abi: erc20Abi, functionName: 'balanceOf', args: [account] }).catch(() => 0n);
+    if (have >= need) return null;
+    return (await nativeSpare()) >= need ? { value: need } : null;
+  }
+  return isWbnb(outToken) ? { value: 0n } : null;
 }
 
 async function unwrapAllWbnb() {
@@ -3793,9 +4378,12 @@ function orderMinMsg(qtyWei, notionalWei, minBaseQty, minNotional, price) {
   const minQtyH = Number(minBaseQty) / 10 ** decimalsBase;
   const minNotH = Number(minNotional) / 10 ** decimalsQuote;
 
-  const needQty = Math.max(minQtyH, price > 0 ? minNotH / price : 0);
-  if (qtyWei < minBaseQty || notionalWei < minNotional) {
-    return t('order.tooSmall').replace('{n}', fmtPx(minNotH)).replace('{qs}', qs).replace('{b}', fmtPx(needQty * 1.0001)).replace('{s}', sym);
+  if (qtyWei < minBaseQty) {
+    return t('order.tooSmallQty').replace('{b}', fmtPx(minQtyH)).replace('{s}', sym);
+  }
+  if (notionalWei < minNotional) {
+    const needQty = price > 0 ? Math.max(minQtyH, minNotH / price * 1.0001) : minQtyH;
+    return t('order.tooSmall').replace('{n}', fmtPx(minNotH)).replace('{qs}', qs).replace('{b}', fmtPx(needQty)).replace('{s}', sym);
   }
   return '';
 }
@@ -3807,7 +4395,7 @@ async function submitOrder() {
   const price = Number($('price').value);
   const qty = Number($('qty').value);
   if (!(price > 0) || !(qty > 0)) return setErr(t('order.badInput'));
-  if (!(await pairDecOk(curPair))) return setErr(t('err.decMismatch'));
+  if (!(await tradeDecOk(curPair))) return setErr(t('err.decMismatch'));
   await refreshBalances().catch(() => {});
   const sf = balanceShortfall(price, qty);
   if (sf) return setErr(t(sf === 'quote' ? 'order.insufficientQuote' : 'order.insufficientBase'));
@@ -3844,8 +4432,13 @@ async function submitOrder() {
 
       if (plan.ok) { takeFirst = plan.refs; planned = plan.planned; minTakeOut = fullQtyMinOut(plan.minOut, plan.planned, qtyWei); }
       else if (plan.reason === 'self') {
+        if (CONFIG.selfTradeCancel && plan.ownRefs?.length) {
 
-        return setErr(t('order.selfTrade'));
+          takeFirst = plan.ownRefs;
+        } else {
+
+          return setErr(t('order.selfTrade'));
+        }
       } else if (!window.confirm(t('order.crossNoPlanAsk'))) {
 
         return setErr(t('order.crossNoPlan'));
@@ -3863,7 +4456,11 @@ async function submitOrder() {
     } else {
       need = qtyWei;
     }
-    await ensureAllowance(side === 'buy' ? curPair.quote : curPair.base, need);
+    const payTok = side === 'buy' ? curPair.quote : curPair.base;
+    const nm = await nativeMode(payTok, side === 'buy' ? curPair.base : curPair.quote, need);
+    if (!nm || nm.value === 0n) await ensureAllowance(payTok, need);
+    const fn = nm ? 'placeOrderNative' : 'placeOrder';
+    const value = nm ? nm.value : 0n;
     await ensureChainClock();
     const pp = { pairId: BigInt(curPair.pairId), side: side === 'buy' ? 0 : 1, qty: qtyWei, priceNum: num, priceDen: den,
       expiry: 0n, deadline: BigInt(Math.floor(chainNow()) + TX_DEADLINE_SEC), minTakeOut };
@@ -3871,19 +4468,19 @@ async function submitOrder() {
     if (takeFirst.length) {
       for (let attempt = 0; ; attempt++) {
         try {
-          await pub.simulateContract({ address: CONFIG.exchange, abi: bookAbi, functionName: 'placeOrder', args: [pp, takeFirst], account });
+          await pub.simulateContract({ address: CONFIG.exchange, abi: bookAbi, functionName: fn, args: [pp, takeFirst], account, value });
           break;
         } catch (e) {
           const msg = ((e?.shortMessage || '') + ' ' + (e?.message || '')).toLowerCase();
           if (!msg.includes('insufficientoutput') && !msg.includes('nothingfilled')) break;
           if (attempt >= 1) throw Object.assign(new Error('quotes moved'), { userMsg: t('order.quotesMoved') });
           const re = await planTake(side === 'buy', qtyWei, lim, curPair);
-          if (!re.ok) { takeFirst = []; pp.minTakeOut = 0n; break; }
+          if (!re.ok) { takeFirst = (CONFIG.selfTradeCancel && re.ownRefs?.length) ? re.ownRefs : []; pp.minTakeOut = 0n; break; }
           takeFirst = re.refs; pp.minTakeOut = fullQtyMinOut(re.minOut, re.planned, qtyWei);
         }
       }
     }
-    const hash = await sendContractTx({ address: CONFIG.exchange, abi: bookAbi, functionName: 'placeOrder', args: [pp, takeFirst], account });
+    const hash = await sendContractTx({ address: CONFIG.exchange, abi: bookAbi, functionName: fn, args: [pp, takeFirst], account, value });
     const rc = await trackTx(hash, { success: t(takeFirst.length ? 'tx.success' : 'tx.placed') });
     if (rc && rc.status !== 'success') throw Object.assign(new Error('place-reverted'), { userMsg: t('order.failGeneric') });
     $('qty').value = '';
@@ -3922,15 +4519,21 @@ async function cancelOrder(id) {
 async function executeTake(takerBuys, qtyWei, lim, limitPriceForReserve, pair = curPair, opts = {}) {
   let plan = await planTake(takerBuys, qtyWei, lim, pair, opts);
   if (!plan.ok) return { executed: false, reason: plan.reason };
+  const outToken = takerBuys ? pair.base : pair.quote;
 
-  if (await ensureAllowanceTo(plan.payToken, CONFIG.exchange, plan.reserve)) {
+  const nm = await nativeMode(plan.payToken, outToken, plan.reserve);
+  const fn = nm ? 'takeNative' : 'take';
+  const payNative = !!nm && nm.value > 0n;
+  const valueOf = (p) => (payNative ? p.reserve : 0n);
+
+  if (!payNative && await ensureAllowanceTo(plan.payToken, CONFIG.exchange, plan.reserve)) {
     plan = await planTake(takerBuys, qtyWei, lim, pair, opts);
     if (!plan.ok) return { executed: false, reason: plan.reason };
   }
 
   for (let attempt = 0; ; attempt++) {
     try {
-      await pub.simulateContract({ address: CONFIG.exchange, abi: bookAbi, functionName: 'take', args: [plan.tp, plan.refs], account });
+      await pub.simulateContract({ address: CONFIG.exchange, abi: bookAbi, functionName: fn, args: [plan.tp, plan.refs], account, value: valueOf(plan) });
       break;
     } catch (e) {
       const msg = ((e?.shortMessage || '') + ' ' + (e?.message || '')).toLowerCase();
@@ -3944,17 +4547,20 @@ async function executeTake(takerBuys, qtyWei, lim, limitPriceForReserve, pair = 
     }
   }
 
-  const outToken = takerBuys ? pair.base : pair.quote;
   let outBefore = null;
-  try { outBefore = await pub.readContract({ address: outToken, abi: erc20Abi, functionName: 'balanceOf', args: [account] }); } catch {}
-  const hash = await sendContractTx({ address: CONFIG.exchange, abi: bookAbi, functionName: 'take', args: [plan.tp, plan.refs], account });
+  if (!(nm && isWbnb(outToken))) {
+    try { outBefore = await pub.readContract({ address: outToken, abi: erc20Abi, functionName: 'balanceOf', args: [account] }); } catch {}
+  }
+  if (payNative && (await nativeSpare()) < plan.reserve) throw Object.assign(new Error('bnb-short'), { userMsg: t('wrap.short') });
+  const hash = await sendContractTx({ address: CONFIG.exchange, abi: bookAbi, functionName: fn, args: [plan.tp, plan.refs], account, value: valueOf(plan) });
   const rc = await trackTx(hash);
   if (rc?.status !== 'success') throw Object.assign(new Error('take-reverted'), { userMsg: t('order.noFill') });
   let received = null;
   if (outBefore !== null) {
     try {
       const after = await pub.readContract({ address: outToken, abi: erc20Abi, functionName: 'balanceOf', args: [account], blockNumber: rc.blockNumber });
-      if (after >= outBefore) received = after - outBefore;
+
+      if (after >= outBefore && !(plan.selfCancel > 0)) received = after - outBefore;
     } catch {}
   }
   return { executed: true, hash, received };
@@ -3970,13 +4576,16 @@ async function planTake(takerBuys, qtyWei, lim, pair, opts = {}) {
   const limNum = BigInt(lim.num), limDen = BigInt(lim.den);
   const rawOk = (pn, pd) => takerBuys ? pn * limDen <= limNum * pd : pn * limDen >= limNum * pd;
   const lv = [];
-  let selfSkipped = 0;
+  let selfSkipped = 0, selfCancel = 0;
   for (const o of aRes.orders ?? []) {
     if (o.side !== wantMakerSide) continue;
     const pn = BigInt(o.priceNum ?? 0), pd = BigInt(o.priceDen ?? 0);
     if (pd === 0n || !rawOk(pn, pd)) continue;
-    if ((o.owner || '').toLowerCase() === me) { selfSkipped++; continue; }
-    lv.push({ pn, pd, avail: BigInt(o.remainingBaseQty), ref: { kind: 0, id: BigInt(o.id), q: EMPTY_QUOTE, sig: '0x' } });
+    const own = (o.owner || '').toLowerCase() === me;
+
+    if (own && !CONFIG.selfTradeCancel) { selfSkipped++; continue; }
+    if (own) selfCancel++;
+    lv.push({ pn, pd, own, avail: own ? 0n : BigInt(o.remainingBaseQty), ref: { kind: 0, id: BigInt(o.id), q: EMPTY_QUOTE, sig: '0x' } });
   }
   for (const q of bRes.quotes ?? []) {
     if ((q.side === 1 ? 'sell' : 'buy') !== wantMakerSide) continue;
@@ -3984,16 +4593,21 @@ async function planTake(takerBuys, qtyWei, lim, pair, opts = {}) {
     if (pd === 0n || !rawOk(pn, pd)) continue;
     if ((q.quote.maker || '').toLowerCase() === me) { selfSkipped++; continue; }
     lv.push({ pn, pd, avail: BigInt(q.availableBase), ref: { kind: 1, id: 0n, sig: q.signature, q: {
-      maker: q.quote.maker, pairId: BigInt(q.quote.pairId), side: Number(q.quote.side), priceNum: pn, priceDen: pd,
-      baseQty: BigInt(q.quote.baseQty), expiry: BigInt(q.quote.expiry), nonce: BigInt(q.quote.nonce), salt: BigInt(q.quote.salt), postOnly: q.quote.postOnly === true } } });
+      maker: q.quote.maker, book: Number(q.quote.book), pairId: BigInt(q.quote.pairId), side: Number(q.quote.side), priceNum: pn, priceDen: pd,
+      baseQty: BigInt(q.quote.baseQty), issuedAt: BigInt(q.quote.issuedAt), epoch: BigInt(q.quote.epoch ?? 0), expiry: BigInt(q.quote.expiry), salt: BigInt(q.quote.salt), postOnly: q.quote.postOnly === true } } });
   }
-  if (!lv.length) return { ok: false, reason: selfSkipped > 0 ? 'self' : 'empty' };
+
+  if (!lv.some((x) => !x.own)) {
+    const ownRefs = lv.filter((x) => x.own).sort((x, y) => { const a = x.pn * y.pd, b = y.pn * x.pd; return a === b ? 0 : ((a < b) === takerBuys ? -1 : 1); }).map((x) => x.ref);
+    return { ok: false, reason: selfSkipped + selfCancel > 0 ? 'self' : 'empty', ownRefs };
+  }
 
   lv.sort((x, y) => { const a = x.pn * y.pd, b = y.pn * x.pd; return a === b ? 0 : ((a < b) === takerBuys ? -1 : 1); });
 
   let need = qtyWei, planned = 0n, cut = lv.length;
   for (let i = 0; i < lv.length; i++) {
     if (need === 0n) { cut = opts.noBackup ? i : Math.min(lv.length, i + 10); break; }
+    if (lv[i].own) continue;
     const take = lv[i].avail < need ? lv[i].avail : need;
     need -= take; planned += take;
   }
@@ -4029,7 +4643,7 @@ async function planTake(takerBuys, qtyWei, lim, pair, opts = {}) {
 
   const maxPayIn = opts.maxPayIn != null ? BigInt(opts.maxPayIn) : reserve;
   const tp = { pairId: BigInt(pair.pairId), takerBuys, maxBaseQty: qtyWei, limitNum: limNum, limitDen: limDen, minTakerOut: fullQtyMinOut(minOut, planned, qtyWei) || 1n, deadline, minBaseFill: 0n, maxPayIn };
-  return { ok: true, refs, tp, payToken, reserve, deadline, planned, minOut, selfSkipped };
+  return { ok: true, refs, tp, payToken, reserve, deadline, planned, minOut, selfSkipped, selfCancel };
 }
 
 async function marketTake() {
@@ -4039,6 +4653,7 @@ async function marketTake() {
   if (!(qty > 0)) return setErr(t('order.badInput'));
 
   const takerBuys = side === 'buy';
+  if (!(await tradeDecOk(curPair))) return setErr(t('err.decMismatch'));
   let qtyWei;
   try { qtyWei = inputToWei($('qty').value, decimalsBase); } catch { return setErr(t('order.badInput')); }
   if (qtyWei === 0n) return setErr(t('order.badInput'));
@@ -4070,8 +4685,15 @@ async function marketTake() {
   }
 }
 
-async function ensureAllowanceTo(token, spender, amount) {
-  await ensureWrapped(token, amount);
+async function mmAllocated(token) {
+  if (!CONFIG.settler || !account) return 0n;
+  try { return BigInt(await pub.readContract({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'allocated', args: [account, token] })); }
+  catch { return 0n; }
+}
+async function ensureAllowanceTo(token, spender, need0) {
+  await ensureWrapped(token, need0);
+
+  const amount = spender === CONFIG.exchange ? need0 + (await mmAllocated(token)) : need0;
   const cur = await pub.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [account, spender] });
   if (cur >= amount) return false;
   setErr(t('order.approving'));
@@ -4081,7 +4703,8 @@ async function ensureAllowanceTo(token, spender, amount) {
     address: token, abi: erc20Abi, functionName: 'approve', args: [spender, amount], account,
   }).then((h) => { hash = h; }, (e) => { sendErr = e; });
   const sawAllowance = (async () => {
-    while (!stop) {
+    const t0 = Date.now();
+    while (!stop && Date.now() - t0 < 600_000) {
       await new Promise((r) => setTimeout(r, 2500));
       if (stop) return false;
       try {
@@ -4202,7 +4825,9 @@ function walkSwap(sideBuy, amount, bids, asks) {
 
 const _swapFmt = (n, d) => Number(n).toLocaleString('en-US', { maximumFractionDigits: d });
 
+let swapPreviewSeq = 0;
 async function swapPreview() {
+  const seq = ++swapPreviewSeq;
   const amt = Number($('swapPay') && $('swapPay').value);
   if ($('swapSubmit')) $('swapSubmit').disabled = !!(amt > 0 && swapBalShort(amt));
 
@@ -4214,6 +4839,7 @@ async function swapPreview() {
     return;
   }
   await loadSwapBook();
+  if (seq !== swapPreviewSeq) return;
   const r = walkSwap(swapSide === 'buy', amt, swapBook.bids, swapBook.asks);
   if (!r) {
     if (g) g.value = '';
@@ -4384,6 +5010,7 @@ let pendingSide = null;
 let tradeMktDim = 'volume';
 
 function parseRoute() {
+  if (/^\/(m\/)?mm\/?$/.test(location.pathname || '')) { try { history.replaceState(history.state, '', location.pathname.replace(/mm\/?$/, 'pool/api') + location.search); } catch {} }
   const path = location.pathname || '/';
   const base = (path === '/m' || path.startsWith('/m/')) ? '/m' : '';
   const rest = base ? (path.slice(base.length) || '/') : path;
@@ -4636,7 +5263,6 @@ async function renderHome() {
   renderHomeList(all);
   const hr = $('homeRecommend'); if (hr) hr.hidden = all.length === 0;
   refreshHomeStats();
-  renderHeroCard(sortMarket(all, 'volume')[0]);
 }
 
 function renderHomeList(all) {
@@ -4680,7 +5306,7 @@ async function renderHeroCard(r) {
     $('hcMid').innerHTML = `<b>${fmt(mid, dp + 1)}</b>` + (asks[0] && bids[0] ? `<span>${t('ticker.spread')} ${fmt(asks[0].price - bids[0].price, dp)}</span>` : '');
     const [b] = r.sym.split('/');
     $('hcSym').textContent = r.sym; $('hcSub').textContent = r.sym.replace('/', ' / ');
-    $('hcLogo').innerHTML = logoHtml(r);
+    { const lh = logoHtml(r); if ($('hcLogo').dataset.lh !== lh) { $('hcLogo').innerHTML = lh; $('hcLogo').dataset.lh = lh; } }
     $('hcPrice').textContent = fmt(mid, dp + 1);
     const cv = chgView(r.changePct); $('hcChg').textContent = cv.txt; $('hcChg').className = 'ht-chg ' + cv.cls;
     for (const el of card.querySelectorAll('.bsymh')) el.textContent = b;
@@ -4927,7 +5553,6 @@ async function renderToken(pairId) {
   if ($('tkLow')) $('tkLow').textContent = data.low ? fmt(data.low, priceDp()) : (candles.length ? fmt(lo, priceDp()) : '-');
   if ($('tkVol')) $('tkVol').textContent = `${Number(data.vol || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
   if ($('tkTrades')) { const since = Date.now() - 86_400_000; $('tkTrades').textContent = String(trades.filter((x) => x.ts && x.ts >= since).length); }
-  if ($('tkTrades')) $('tkTrades').textContent = String(trades.length || 0);
 
   const taker = ((curPair.takerFeeBps ?? 10) / 100).toFixed(2) + '%';
   const maker = ((curPair.makerFeeBps ?? 10) / 100).toFixed(2) + '%';
@@ -5240,7 +5865,7 @@ async function initMM() {
   await mmxInitKey();
 }
 
-function mmxMakerAddr() { return ($('mmcMaker')?.value || '').trim(); }
+function mmxMakerAddr() { return (account || '').trim(); }
 function mmxShowMaker() { const el = $('mmxMakerShow'); if (el) el.textContent = isAddr(mmxMakerAddr()) ? mmxMakerAddr() : '-'; }
 
 async function mmxInitKey() {
@@ -5271,7 +5896,9 @@ async function mmxLoadStatus() {
   mmxHasKey = false;
   const maker = mmxMakerAddr();
   if (isAddr(maker)) {
-    try { const j = await fetch(api(`/mm/key-status?maker=${maker}`)).then((r) => r.json()); mmxHasKey = !!(j && j.hasKey && j.status === 'active'); } catch {}
+
+    const tk = pcSession();
+    try { const j = await fetch(api(`/mm/key-status?maker=${maker}`), { headers: tk ? { 'x-mm-session': tk } : {} }).then((r) => r.json()); mmxHasKey = !!(j && j.hasKey && j.status === 'active'); } catch {}
   }
   const n = $('mkHasKeyNote'); if (n) n.hidden = !mmxHasKey;
   const btn = $('mmxIssueBtn'); if (btn) btn.textContent = t(mmxHasKey ? 'mk.createReplaceBtn' : 'mk.createBtn');
@@ -5448,11 +6075,12 @@ function mkShowNewKey(key) {
   $('mkNewOk').onclick = () => closeModal();
 }
 
-const PC_TABS = ['list', 'fund', 'host'];
+const PC_TABS = ['list', 'books', 'api', 'data'];
 let pcTab = 'list';
 let _pcStrategies = null;
 
 function setPoolTab(name) {
+  if (name === 'fund' || name === 'host' || name === 'mine') name = 'books';
   pcTab = PC_TABS.includes(name) ? name : 'list';
   for (const b of document.querySelectorAll('.pc-tab')) b.classList.toggle('on', b.dataset.pctab === pcTab);
   for (const p of document.querySelectorAll('.pc-pane')) p.classList.toggle('hide', p.dataset.pcPane !== pcTab);
@@ -5461,11 +6089,12 @@ function setPoolTab(name) {
     const base = location.pathname.replace(/\/pool(\/.*)?$/, '');
     if (location.pathname !== base + want) history.replaceState(history.state, '', base + want + location.search);
   } catch {}
-  if (pcTab === 'fund') pcRenderFund();
-  else if (pcTab === 'host') pcRenderHost();
+  if (pcTab === 'books') bkRender();
+  if (pcTab === 'api') { initMM(); apiReadyRender(); }
+  if (pcTab === 'data') dataRender();
 }
 async function initPool(tab = 'list') {
-  setPoolTab(tab === 'mine' ? 'fund' : tab);
+  setPoolTab(tab);
 }
 
 const pcAmt = (raw, dec, dp = 4) => { try { return raw == null ? '-' : fmt(Number(formatUnits(BigInt(raw), Number(dec))), dp); } catch { return '-'; } };
@@ -5478,6 +6107,13 @@ const isRejected = (e) => /user rejected|user denied|rejected the request|4001|d
 const pcLang = (o) => (o ? o[lang === 'en' ? 'en' : 'zh'] : '');
 
 const pcAva = (sym) => `<span class="pc-ava">${esc(String(sym || '?').slice(0, 1).toUpperCase())}</span>`;
+
+function pcLogo(sym, pairId, small) {
+  const pid = String(pairId ?? '');
+  const p = (allPairs || []).find((x) => String(x.pairId) === pid);
+  const logo = p?.logo || (_marketCache || []).find((r) => String(r.pairId) === pid)?.logo || null;
+  return `<span class="pc-logo${small ? ' sm' : ''}">${logoHtml({ baseSym: sym, logo })}</span>`;
+}
 
 const pcSessKey = () => `sordex.mmsess.${String(account || '').toLowerCase()}`;
 function pcSession() {
@@ -5494,15 +6130,6 @@ async function pcSignSession() {
   return j.token;
 }
 
-async function pcOverview() {
-  const tk = pcSession(); if (!tk) return null;
-  const r = await fetch(api(`/mm/overview?maker=${account}`), { headers: { 'x-mm-session': tk } });
-  if (r.status === 401) { try { localStorage.removeItem(pcSessKey()); } catch {} return null; }
-  const j = await r.json().catch(() => null);
-  if (!r.ok || !j) throw Object.assign(new Error('overview'), { userMsg: pcApiErr(j, t('pc.loadFail')) });
-  return j;
-}
-
 async function pcGate(gateId, bodyId, render, kind) {
   const gate = $(gateId), body = $(bodyId);
   const empty = (title, text, btn, act) => {
@@ -5513,7 +6140,7 @@ async function pcGate(gateId, bodyId, render, kind) {
   if (!account) { empty(t(`pc.${kind}EmptyTitle`), t(`pc.${kind}EmptyText`), t('mmx.connectBtn'), 'connect').onclick = connectWallet; return; }
   gate.innerHTML = `<div class="pc-empty"><p class="pc-dim">${esc(t('pc.loading'))}</p></div>`;
   let ov = null;
-  try { ov = await pcOverview(); } catch (e) { gate.innerHTML = `<div class="pc-empty"><p class="pool-err">${esc(e?.userMsg || t('pc.loadFail'))}</p></div>`; return; }
+  try { ov = await bkLoad(); } catch (e) { gate.innerHTML = `<div class="pc-empty"><p class="pool-err">${esc(e?.userMsg || t('pc.loadFail'))}</p></div>`; return; }
   if (!ov) {
     const btn = empty(t(`pc.${kind}EmptyTitle`), t('pc.needSign'), t('pc.signBtn'), 'sign');
     btn.onclick = async () => {
@@ -5527,7 +6154,7 @@ async function pcGate(gateId, bodyId, render, kind) {
   body.classList.remove('hide');
   await render(ov);
 }
-function pcRefresh() { if (view !== 'pool') return; if (pcTab === 'fund') pcRenderFund(); else if (pcTab === 'host') pcRenderHost(); }
+function pcRefresh() { if (view !== 'pool') return; if (pcTab === 'books') bkRender(); if (pcTab === 'api') apiReadyRender(); if (pcTab === 'data') dataRender(); }
 
 const ls = { token: '', decimals: 18, symbol: '', name: '', exists: null, ref: 0 };
 
@@ -5675,118 +6302,15 @@ async function lsSubmit() {
       <h3>${esc(t('pc.listed').replace('{s}', ls.symbol))}</h3>
       <p class="pc-dim">${esc(t('pc.listedId').replace('{id}', pairId))}</p>
       <p>${esc(t(metaOk ? 'pc.listedNext' : 'pc.listedNoMeta'))}</p>
-      <div class="pc-actions pc-actions-c"><button class="pool-cta" data-go="fund">${esc(t('pc.nextFund'))}</button>
+      <div class="pc-actions pc-actions-c"><button class="pool-cta" data-go="books" data-pair="${esc(pairId)}">${esc(t('bk.startMM'))}</button>
       <a class="pc-textbtn" data-route href="/info/${esc(ls.token)}">${esc(t('info.editLink'))}</a></div>`;
-    for (const b of done.querySelectorAll('[data-go]')) b.onclick = () => setPoolTab(b.dataset.go);
+    for (const b of done.querySelectorAll('[data-go]')) b.onclick = () => { _bkNewPair = b.dataset.pair || null; setPoolTab(b.dataset.go); };
     bindRoutes(done);
     done.classList.remove('hide');
   } catch (e) {
     for (const k of ['create', 'index', 'meta']) { const li = document.querySelector(`#lsSteps [data-s="${k}"]`); if (li && li.classList.contains('doing')) lsStep(k, 'fail'); }
     err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.listFail'));
   } finally { btn.disabled = false; }
-}
-
-async function pcRenderFund() { await pcGate('fdGate', 'fdBody', pcFundBody, 'fund'); }
-async function pcFundBody(ov) {
-  $('fdErr').textContent = ''; $('fdProg').textContent = '';
-  _pcCustody = ov.custody;
-  $('fdMode').innerHTML = '';
-
-  const budgetsOf = (token) => {
-    const out = [];
-    for (const p of ov.pairs) {
-      const h = p.hosted; if (!h) continue;
-      if (String(p.base).toLowerCase() === token && h.budgetBase != null) out.push({ p, raw: h.budgetBase });
-      if (String(p.quote).toLowerCase() === token && h.budgetQuote != null) out.push({ p, raw: h.budgetQuote });
-    }
-    return out;
-  };
-  const pairName = (pid) => { const p = ov.pairs.find((x) => String(x.pairId) === String(pid)); return p ? pcSym(p) : `#${pid}`; };
-  const rows = ov.tokens.map((tk) => {
-    const d = tk.decimals;
-    const sym = isWbnb(tk.token) ? 'WBNB' : tk.symbol;
-    const isUsdt = String(tk.token).toLowerCase() === String(CONFIG.quoteToken).toLowerCase();
-    const bs = budgetsOf(String(tk.token).toLowerCase());
-    const sumB = bs.reduce((a, x) => a + BigInt(x.raw), 0n);
-    const inQ = pcNum(tk.inQuotes, d), avail = pcNum(tk.available, d);
-    const unlimited = tk.allowance != null && BigInt(tk.allowance) >= 2n ** 200n;
-    const usable = inQ + avail;
-    const pq = usable > 0 ? Math.min(100, inQ / usable * 100) : 0;
-    const noAllow = tk.allowance != null && BigInt(tk.allowance) === 0n;
-    const usedBy = isUsdt && tk.pairs.length > 1 ? t('pc.usedByN').replace('{n}', tk.pairs.length) : t('pc.usedBy').replace('{p}', tk.pairs.map((x) => pairName(x.pairId)).join('、') || '-');
-    const meta = [
-      `${t('pc.kInQuotes')} ${pcAmt(tk.inQuotes, d)}`,
-      `${t('pc.kAllow')} ${unlimited ? t('pc.unlimited') : pcAmt(tk.allowance, d)}`,
-      `${t('pc.kBal')} ${pcAmt(tk.balance, d)}`,
-      tk.usedSinceApproval != null ? `${t('pc.kUsed')} ${pcAmt(tk.usedSinceApproval, d)}` : '',
-    ].filter(Boolean).map(esc).join('<i>·</i>');
-    const chips = [];
-    if (sumB > 0n) chips.push(`<button type="button" class="pc-chip" data-fill="${esc(formatUnits(sumB, d))}">${esc(t('pc.fillBudget').replace('{n}', fmt(pcNum(sumB.toString(), d), 4)))}</button>`);
-    if (tk.balance != null && BigInt(tk.balance) > 0n) chips.push(`<button type="button" class="pc-chip" data-fill="${esc(formatUnits(BigInt(tk.balance), d))}">${esc(t('pc.fillWallet'))}</button>`);
-    const shared = isUsdt && tk.pairs.length > 1 ? `<p class="pc-help">${esc(t('pc.sharedUsdt').replace('{n}', tk.pairs.length))}${bs.length ? ' ' + esc(t('pc.budgetsList')) + ' ' + bs.map((x) => `${esc(pcSym(x.p))} ${pcAmt(x.raw, d)}`).join('，') : ''}</p>` : '';
-    return `<div class="fd-row${noAllow ? ' fd-zero' : ''}" data-token="${esc(tk.token)}" data-dec="${d}" data-sym="${esc(sym)}">
-      <div class="fd-top">
-        <div class="fd-tok">${pcAva(sym)}<div><b>${esc(sym)}</b><span class="pc-dim">${esc(usedBy)}</span></div></div>
-        <div class="fd-avail"><span>${esc(t(noAllow ? 'pc.notApproved' : 'pc.kAvail'))}</span><b>${noAllow ? '-' : pcAmt(tk.available, d)}</b></div>
-        <button class="${noAllow ? 'pool-cta slim' : 'pc-btn2'}" data-pc="edit">${esc(t(noAllow ? 'pc.setAllow' : 'pc.adjust'))}</button>
-      </div>
-      ${noAllow ? `<p class="pc-help">${esc(t('pc.zeroHint'))}</p>` : `<div class="fd-bar" title="${esc(t('pc.barTip'))}"><i class="q" style="width:${pq.toFixed(1)}%"></i><i class="a" style="width:${(100 - pq).toFixed(1)}%"></i></div>
-      <div class="fd-meta">${meta}</div>`}
-      ${isWbnb(tk.token) ? `<p class="pc-help">${esc(t('pc.wbnbNote'))}</p>` : ''}
-      <div class="fd-editor hide">
-        <label class="pc-label">${esc(t('pc.newAllow'))}</label>
-        <div class="pc-input-unit"><input inputmode="decimal" placeholder="0.0" value="${esc(sumB > 0n ? formatUnits(sumB, d) : '')}"><span>${esc(sym)}</span></div>
-        ${chips.length ? `<div class="pc-chips">${chips.join('')}</div>` : ''}
-        ${shared}
-        ${ov.custody !== 'allowance' ? `<p class="pc-help">${esc(t('pc.firstTime'))}</p>` : ''}
-        <div class="pc-actions"><button class="pool-cta slim" data-pc="approve">${esc(t('pc.approveBtn'))}</button><button class="pc-textbtn" data-pc="cancel">${esc(t('pc.cancel'))}</button>
-          ${noAllow ? '' : `<span class="pc-sp"></span><button class="pc-textbtn pc-danger" data-pc="revoke">${esc(t('pc.revokeBtn'))}</button>`}</div>
-      </div>
-    </div>`;
-  }).join('');
-  const tb = $('fdTable');
-  tb.innerHTML = rows || `<div class="pc-empty"><p>${esc(t('pc.noTokens'))}</p></div>`;
-  for (const row of tb.querySelectorAll('.fd-row')) {
-    const token = row.dataset.token, dec = Number(row.dataset.dec);
-    const ed = row.querySelector('.fd-editor'), inp = ed.querySelector('input');
-    row.querySelector('[data-pc=edit]').onclick = () => { ed.classList.toggle('hide'); if (!ed.classList.contains('hide')) inp.focus(); };
-    row.querySelector('[data-pc=cancel]').onclick = () => ed.classList.add('hide');
-    for (const c of ed.querySelectorAll('[data-fill]')) c.onclick = () => { inp.value = c.dataset.fill; inp.focus(); };
-    row.querySelector('[data-pc=approve]').onclick = () => pcApprove(token, dec, inp.value, row);
-    row.querySelector('[data-pc=revoke]')?.addEventListener('click', () => pcApprove(token, dec, '0', row));
-  }
-
-  const lg = $('fdLegacy');
-  await renderMyPools();
-  lg.hidden = !$('poolMineList').children.length;
-}
-async function pcApprove(token, dec, amountStr, row) {
-  const err = $('fdErr'), prog = $('fdProg');
-  err.textContent = ''; prog.textContent = '';
-  const v = String(amountStr || '').replace(/,/g, '').trim();
-  if (!/^[0-9]*\.?[0-9]*$/.test(v) || v === '' || v === '.') { err.textContent = t('pc.needAmount'); return; }
-  let amt;
-  try { amt = parseUnits(v, dec); } catch { err.textContent = t('pc.needAmount'); return; }
-  if (amt === 0n && !window.confirm(t('pc.revokeAsk'))) return;
-  for (const b of row.querySelectorAll('button')) b.disabled = true;
-  try {
-    prog.style.color = 'var(--muted)';
-    if (amt > 0n) await pcEnsureAllowanceMode((m) => { prog.textContent = m; });
-    if (amt > 0n && isWbnb(token)) { prog.textContent = t('pc.stWrap'); await ensureWrapped(token, amt); }
-    prog.textContent = t('pc.stWallet');
-    const h = await sendContractTx({ address: token, abi: erc20Abi, functionName: 'approve', args: [CONFIG.exchange, amt], account, gas: 80000n });
-    prog.textContent = t('pc.stConfirming');
-    await waitOk(h);
-
-    try { await fetch(api('/mm/approval-note'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ maker: account, token, txHash: h }) }); } catch {}
-    prog.textContent = '';
-    toast(t(amt === 0n ? 'pc.revoked' : 'pc.approved'), 'ok', 2500);
-    pcRenderFund();
-  } catch (e) {
-    prog.textContent = '';
-    err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail'));
-    for (const b of row.querySelectorAll('button')) b.disabled = false;
-  }
 }
 
 async function pcStrategies() {
@@ -5800,7 +6324,7 @@ function canonicalParams(params) {
   for (const k of Object.keys(params).sort()) o[k] = String(params[k]);
   return JSON.stringify(o);
 }
-const HOST_STATE_KEYS = ['ok', 'no_funds', 'thin', 'rejected', 'price_jump', 'no_anchor', 'out_of_range', 'maker_paused', 'pair_paused', 'paused', 'drift_limited', 'rate_limited', 'no_band', 'no_cap'];
+const HOST_STATE_KEYS = ['ok', 'no_funds', 'thin', 'rejected', 'price_jump', 'no_anchor', 'out_of_range', 'maker_paused', 'pair_paused', 'paused', 'drift_limited', 'rate_limited', 'no_cap', 'not_hosted'];
 function pcStatusText(h) {
   if (!h) return t('pc.stNone');
   if (!h.enabled) return t('pc.stPaused');
@@ -5820,141 +6344,366 @@ const baseTickerOf = (s) => { const u = String(s || '').toUpperCase(); return /U
 
 const MAIN_PARAMS = { grid: ['lo', 'hi'] };
 
-let _pcAdded = new Set();
-let _pcCustody = null;
+const MAX_U64 = 18446744073709551615n;
 
-async function pcEnsureAllowanceMode(say) {
-  if (_pcCustody === 'allowance') return;
-  if (say) say(t('pc.stMode'));
-  const h = await sendContractTx({ address: CONFIG.settler, abi: settlerCustodyAbi, functionName: 'setCustody', args: [1], account, gas: 150000n });
-  await waitOk(h);
-  _pcCustody = 'allowance';
+const acctBookAbi = parseAbi([
+  'function getBook(address owner, uint32 book) view returns ((uint256 pairId, uint8 funding, bool paused, bool pausedByOwner, uint64 validFrom, address operator, uint64 opExpiry, uint128 invBase, uint128 invQuote, address exchange, uint32 epoch))',
+]);
+const guardBookAbi = parseAbi([
+  'function bookCount(address) view returns (uint32)',
+  'function createBook(uint256 pairId, uint8 funding) returns (uint32)',
+  'function setWalletInventory(uint32 book, uint256 newBase, uint256 newQuote)',
+  'function setBookSigner(uint32 book, address signer, uint64 expiry)',
+  'function setBookOperator(uint32 book, address operator, uint64 expiry)',
+  'function setBand(uint32 book, uint256 minNum, uint256 minDen, uint256 maxNum, uint256 maxDen)',
+  'function setLimit(uint32 book, uint128 maxBaseOut, uint128 maxQuoteOut, uint32 window)',
+  'function pauseBook(address owner_, uint32 book, bool paused)',
+  'function voidBook(address owner_, uint32 book)',
+  'function freeze(bool on)',
+  'function allocated(address, address) view returns (uint256)',
+  'function multicall(bytes[] data) returns (bytes[])',
+]);
+const exBookAbi = parseAbi([
+  'function depositToBook(uint32 book, uint256 baseAmt, uint256 quoteAmt)',
+  'function withdrawFromBook(uint32 book, uint256 baseAmt, uint256 quoteAmt)',
+]);
+let _bk = null;
+const _bkOpen = new Set();
+let _bkNewPair = null;
+
+async function bkLoad() {
+  const tk = pcSession(); if (!tk) return null;
+  const r = await fetch(api(`/mm/books?owner=${account}`), { headers: { 'x-mm-session': tk } });
+  if (r.status === 401) { try { localStorage.removeItem(pcSessKey()); } catch {} return null; }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j) throw Object.assign(new Error('books'), { userMsg: pcApiErr(j, t('pc.loadFail')) });
+  return j;
 }
-async function pcRenderHost() { await pcGate('hsGate', 'hsBody', pcHostBody, 'host'); }
-async function pcHostBody(ov) {
-  $('hsErr').textContent = '';
-  const auth = $('hsAuth');
-  const ttl = ov.host.expiry && BigInt(ov.host.expiry) >= 2n ** 63n ? t('pc.forever') : (ov.host.expiry ? t('pc.until').replace('{t}', fmtLocalTs(Number(ov.host.expiry))) : '');
-  let warn = '';
-  _pcCustody = ov.custody;
-  if (ov.host.serviceDown) warn += `<div class="pc-callout pc-callout-warn"><p>${esc(t('pc.hostDown'))}</p></div>`;
-  if (ov.host.ok) {
-    auth.innerHTML = `<div class="hs-authbar">
-      <span class="pc-pill ok">${esc(t('pc.hostOkShort'))}</span><span class="pc-dim">${esc(ttl)}</span>
-      ${ov.paused ? `<span class="pc-pill warn">${esc(t('pc.allPaused'))}</span>` : ''}
-      <span class="pc-sp"></span>
-      <button class="pc-textbtn" data-pc="pauseAll">${esc(t(ov.paused ? 'pool.resumeBtn' : 'pc.pauseAll'))}</button>
-      <button class="pc-textbtn pc-danger" data-pc="unhost">${esc(t('pc.hostRevoke'))}</button>
-    </div>${warn}`;
-  } else {
-    auth.innerHTML = `<div class="pc-hero">
-      <h3>${esc(t('pc.hostNo'))}</h3>
-      <ul class="pc-bullets"><li>${esc(t('pc.hostB1'))}</li><li>${esc(t('pc.hostB2'))}</li><li>${esc(t('pc.hostB3'))}</li></ul>
-      <button class="pool-cta" data-pc="host">${esc(t('pc.hostBtn'))}</button>
-    </div>${warn}`;
+async function bkRender() { await pcGate('bkGate', 'bkBody', bkBody, 'books'); }
+
+const bkSymOf = (b) => (isWbnb(b.base) ? 'BNB' : (b.baseSymbol || '?'));
+const bkShort = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '-');
+const bkHuman = (raw, d) => { try { return raw == null ? '' : formatUnits(BigInt(raw), Number(d)); } catch { return ''; } };
+
+function bkPriceFrac(str, bd, qd) {
+  const n = parseUnits(str, 18); if (n === 0n) return [0n, 0n];
+  let num = n * 10n ** BigInt(qd), den = 10n ** 18n * 10n ** BigInt(bd);
+  let a = num, c = den; while (c) { [a, c] = [c, a % c]; }
+  return [num / a, den / a];
+}
+const bkRaw = (v, d) => { const s = String(v || '').replace(/,/g, '').trim(); if (!s) return 0n; return parseUnits(s, Number(d)); };
+const bkDate = (ts) => new Date(Number(ts) * 1000).toLocaleDateString(lang === 'en' ? 'en-US' : 'zh-CN');
+
+function bkWho(b) {
+  if (b.operatorKind === 'platform') return { k: 'platform', text: t('bk.whoPlatform') };
+  if (b.operatorKind === 'other') return { k: 'other', text: t('bk.whoOther') };
+  if (b.signers && b.signers.length) return { k: 'bot', text: t('bk.whoBot') };
+  return { k: 'self', text: t('bk.whoSelf') };
+}
+function bkStatus(b, frozen) {
+  if (frozen) return { cls: 'warn', text: t('bk.stFrozen') };
+  if (b.paused) return { cls: 'warn', text: t(b.pausedByOwner ? 'bk.stPausedMe' : 'bk.stPausedHost') };
+  if (b.hosted && b.operatorKind === 'platform') {
+    if (!b.hosted.enabled) return { cls: 'warn', text: t('pc.stPaused') };
+    const st = b.hosted.status?.state;
+    return { cls: !st || st === 'ok' ? 'ok' : 'warn', text: pcStatusText(b.hosted) };
   }
-  auth.querySelector('[data-pc=host]')?.addEventListener('click', pcAuthHost);
-  auth.querySelector('[data-pc=unhost]')?.addEventListener('click', pcRevokeHost);
-  auth.querySelector('[data-pc=pauseAll]')?.addEventListener('click', () => pcPauseAll(!ov.paused));
-  for (const b of auth.querySelectorAll('[data-go]')) b.onclick = () => setPoolTab(b.dataset.go);
+  if (b.quotes.shown > 0) return { cls: 'ok', text: t('bk.stQuoting').replace('{n}', b.quotes.shown) };
+  if (BigInt(b.invBase) === 0n && BigInt(b.invQuote) === 0n) return { cls: 'warn', text: t('bk.stNoFunds') };
+  return { cls: '', text: t('bk.stIdle') };
+}
 
-  const strategies = await pcStrategies();
-  let all = [];
-  try { all = aliasPairs(await (await fetch(api('/pairs'))).json()); } catch {}
-  const byId = new Map(ov.pairs.map((p) => [String(p.pairId), p]));
-  for (const pid of _pcAdded) {
-    if (byId.has(pid)) continue;
-    const p = all.find((x) => String(x.pairId) === pid);
-    if (p) byId.set(pid, { pairId: pid, base: p.base, quote: p.quote, baseSymbol: p.baseSymbol, quoteSymbol: p.quoteSymbol, baseDecimals: p.baseDecimals, quoteDecimals: p.quoteDecimals, hosted: null });
+async function bkBody(d) {
+  _bk = d;
+  $('bkErr').textContent = '';
+  $('bkOwner').textContent = bkShort(account);
+
+  const warns = [];
+  for (const [tok, w] of Object.entries(d.wallet || {})) {
+    const avail = BigInt(w.balance) < BigInt(w.allowance) ? BigInt(w.balance) : BigInt(w.allowance);
+    if (BigInt(w.allocated) > avail) {
+      const b = d.books.find((x) => x.base?.toLowerCase() === tok || x.quote?.toLowerCase() === tok);
+      if (!b) continue;
+      const isBase = b.base.toLowerCase() === tok, dec = isBase ? b.baseDecimals : b.quoteDecimals;
+      const sym = isBase ? bkSymOf(b) : (b.quoteSymbol || 'USDT');
+      const key = BigInt(w.balance) < BigInt(w.allocated) ? 'bk.warnBalance' : 'bk.warnAllowance';
+      warns.push(t(key).replaceAll('{sym}', sym).replace('{n}', pcAmt(BigInt(w.allocated) - avail, dec)));
+    }
   }
-  const list = [...byId.values()].filter((p) => p.createdByMe || p.hosted || _pcAdded.has(String(p.pairId)))
-    .sort((a, b) => (b.hosted ? 1 : 0) - (a.hosted ? 1 : 0) || Number(a.pairId) - Number(b.pairId));
-  const box = $('hsPairs');
-  box.innerHTML = list.length ? '' : `<div class="pc-empty"><p>${esc(t('pc.noPairs'))}</p></div>`;
-  for (const p of list) box.appendChild(pcPairRow(p, strategies, ov));
-  const sel = $('hsAddSel');
-  const others = (Array.isArray(all) ? all : []).filter((x) => !list.some((y) => String(y.pairId) === String(x.pairId)) && !x.hidden);
-  sel.innerHTML = `<option value="">${esc(t('pc.addPick'))}</option>` + others.map((x) => `<option value="${esc(x.pairId)}">${esc(pcSym(x))} · #${esc(x.pairId)}</option>`).join('');
-  sel.parentElement.hidden = !others.length;
-  $('hsAddBtn').onclick = () => { if (sel.value) { _pcAdded.add(String(sel.value)); pcRenderHost(); } };
+  $('bkWarn').innerHTML = warns.map((x) => `<p class="bk-warn">${esc(x)}</p>`).join('');
+  if (d.multiplier > 1) $('bkWarn').insertAdjacentHTML('beforeend', `<p class="pc-dim bk-mult">${esc(t('bk.multOn').replace('{x}', d.multiplier))}</p>`);
+  if (d.cert?.down) $('bkWarn').insertAdjacentHTML('beforeend', `<p class="bk-warn">${esc(t('bk.multDown').replace('{x}', d.cert.multiplier).replace('{p}', fmt(d.cert.down.ratioBps / 100, 1)))}</p>`);
+  if (d.cert) bkRebate($('bkWarn'));
+  const list = $('bkList');
+  list.innerHTML = '';
+  if (!d.books.length) list.innerHTML = `<div class="pc-empty bk-none"><p>${esc(t('bk.none'))}</p></div>`;
+  for (const b of d.books) if (!b.error) list.appendChild(bkRow(b, d.frozen));
+
+  $('bkDanger').innerHTML = d.frozen
+    ? `<p class="bk-warn">${esc(t('bk.frozenNow'))}</p><button class="pool-cta slim" data-act="unfreeze">${esc(t('bk.unfreeze'))}</button>`
+    : `<p class="pc-help">${esc(t('bk.freezeHint'))}</p><button class="pc-btn2 pc-danger" data-act="freeze">${esc(t('bk.freeze'))}</button>`;
+  for (const btn of $('bkDanger').querySelectorAll('[data-act]')) btn.onclick = () => bkFreeze(btn.dataset.act === 'freeze');
+  $('bkNewBtn').onclick = () => bkOpenNew(null);
+  if (_bkNewPair) { const p = _bkNewPair; _bkNewPair = null; bkOpenNew(p); }
 }
 
-function pcBudgetBar(label, budgetRaw, leftRaw, allocRaw, d, dp) {
-  if (budgetRaw == null) return `<div class="hs-bud"><div class="hs-bud-h"><span>${esc(label)}</span><span class="pc-dim">${esc(t('pc.noCapShort'))} · ${esc(t('pc.kAllocShort'))} ${pcAmt(allocRaw, d, dp)}</span></div></div>`;
-  const b = pcNum(budgetRaw, d), l = pcNum(leftRaw, d);
-  const pct = b > 0 ? Math.max(0, Math.min(100, l / b * 100)) : 0;
-  return `<div class="hs-bud"><div class="hs-bud-h"><span>${esc(label)}</span><span><b>${pcAmt(leftRaw, d, dp)}</b><span class="pc-dim"> / ${pcAmt(budgetRaw, d, dp)}</span></span></div>
-    <div class="fd-bar"><i class="a" style="width:${pct.toFixed(1)}%"></i></div></div>`;
+async function bkRebate(host) {
+  const tk = pcSession();
+  let r = null;
+  try { const res = await fetch(api(`/mm/rebate?owner=${account}`), { headers: tk ? { 'x-mm-session': tk } : {} }); if (res.ok) r = await res.json(); } catch {}
+  if (!r || !r.certified || !host) return;
+  const s = r.stats || { uptimePct: 0, avgSpreadBps: null, avgDepth: 0 };
+  const cur = r.tier ? r.tiers[r.tier - 1] : null;
+
+  const next = r.tiers.filter((x) => x.pct > (cur ? cur.pct : -1)).sort((a, b) => a.pct - b.pct)[0] || null;
+  const chk = (ok) => `<i class="bk-rb-dot${ok ? ' ok' : ''}"></i>`;
+  const goal = next || cur;
+  const el = document.createElement('div');
+  el.className = 'bk-rebate';
+  el.innerHTML = `<div class="bk-rb-head"><b>${esc(t('bk.rbTitle').replace('{m}', r.month))}</b><span class="pc-pill ${cur ? 'ok' : ''}">${esc(cur ? t('bk.rbTier').replace('{n}', cur.name).replace('{p}', cur.pct) : t('bk.rbNone'))}</span></div>
+    ${goal ? `<div class="bk-rb-items">
+      <span>${chk(s.uptimePct >= goal.uptimePct)}${esc(t('bk.rbUptime').replace('{v}', fmt(s.uptimePct, 1)).replace('{g}', goal.uptimePct))}</span>
+      <span>${chk(s.avgSpreadBps !== null && s.avgSpreadBps <= goal.maxSpreadBps)}${esc(t('bk.rbSpread').replace('{v}', s.avgSpreadBps === null ? '-' : fmt(s.avgSpreadBps / 100, 2)).replace('{g}', fmt(goal.maxSpreadBps / 100, 2)))}</span>
+      <span>${chk(s.avgDepth >= goal.minDepthUsdt)}${esc(t('bk.rbDepth').replace('{v}', fmt(s.avgDepth, 0)).replace('{g}', fmt(goal.minDepthUsdt, 0)))}</span>
+    </div><p class="pc-help">${esc(t(next ? 'bk.rbNext' : 'bk.rbTop').replace('{n}', goal.name).replace('{p}', goal.pct))}</p>` : ''}`;
+  host.appendChild(el);
 }
-function pcPairRow(p, strategies, ov) {
-  const h = p.hosted;
-  const bd = Number(p.baseDecimals ?? 18), qd = Number(p.quoteDecimals ?? 18);
-  const baseSym = isWbnb(p.base) ? 'BNB' : (p.baseSymbol || '?');
-  const major = majorTicker(baseSym);
+
+function bkRow(b, frozen) {
+  const sym = bkSymOf(b), bd = b.baseDecimals, qd = b.quoteDecimals;
+  const who = bkWho(b), st = bkStatus(b, frozen);
+  const short = b.effBase !== null && (BigInt(b.effBase) < BigInt(b.invBase) || BigInt(b.effQuote) < BigInt(b.invQuote));
   const row = document.createElement('div');
-  row.className = 'hs-row';
-  row.dataset.strategy = h?.strategy && strategies.some((s) => s.id === h.strategy) ? h.strategy : 'auto';
-  row.dataset.src = h?.priceSource && ['binance', 'okx', 'fixed'].includes(h.priceSource) ? h.priceSource : (major ? 'binance' : 'fixed');
-  const sname = (id) => pcLang(strategies.find((s) => s.id === id)?.name) || id;
-  const srcName = { binance: t('pc.srcBinanceShort'), okx: t('pc.srcOkxShort'), fixed: t('pc.srcFixedShort') };
-  const pill = !h ? `<span class="pc-pill">${esc(t('pc.bNone'))}</span>` : !h.enabled ? `<span class="pc-pill warn">${esc(t('pc.bPaused'))}</span>`
-    : h.status?.state && h.status.state !== 'ok' ? `<span class="pc-pill warn">${esc(t('pc.bAttention'))}</span>` : `<span class="pc-pill ok">${esc(t('pc.bOn'))}</span>`;
-  const u = h?.usage;
-  const metrics = h ? `<div class="hs-metrics">
-      <p class="hs-status">${esc(pcStatusText(h))}</p>
-      <div class="hs-buds">${pcBudgetBar(t('pc.budgetOf').replace('{sym}', baseSym), h.budgetBase, h.remainingBase, p.allocBase, bd, 4)}${pcBudgetBar(t('pc.budgetOf').replace('{sym}', 'USDT'), h.budgetQuote, h.remainingQuote, p.allocQuote, qd, 2)}</div>
-      ${u ? `<p class="pc-help">${esc(t('pc.tradedVal').replace('{sold}', pcAmt(u.soldBase, bd)).replace('{bought}', pcAmt(u.boughtBase, bd)).replaceAll('{sym}', baseSym))}<i>·</i>${esc(t('pc.quoteFlowVal').replace('{spent}', pcAmt(u.spentQuote, qd, 2)).replace('{recv}', pcAmt(u.receivedQuote, qd, 2)))}<i>·</i>${esc(t('pc.kInQuotes'))} ${esc(baseSym)} ${pcAmt(p.inQuotesBase, bd)} / USDT ${pcAmt(p.inQuotesQuote, qd, 2)}</p>` : ''}
-    </div>` : '';
-  const sum = h ? `${esc(sname(row.dataset.strategy))}<i>·</i>${esc(srcName[row.dataset.src] || '')}` : `<span class="pc-dim">${esc(t('pc.notStarted'))}</span>`;
-  const budgetVal = (raw, d) => (raw == null ? '' : formatUnits(BigInt(raw), d));
-  const tiles = strategies.map((s) => `<button type="button" class="hs-tile${s.id === row.dataset.strategy ? ' on' : ''}" data-s="${esc(s.id)}"><b>${esc(pcLang(s.name))}</b><span>${esc(t('pc.sd.' + s.id) !== 'pc.sd.' + s.id ? t('pc.sd.' + s.id) : pcLang(s.desc))}</span></button>`).join('');
-  const segBtn = (v, k) => `<button type="button" data-v="${v}"${row.dataset.src === v ? ' class="on"' : ''}>${esc(t(k))}</button>`;
-  row.innerHTML = `<div class="hs-top">
-      <div class="hs-pair"><b>${esc(baseSym)}/${esc(p.quoteSymbol || 'USDT')}</b><span class="pc-dim">#${esc(p.pairId)}</span>${pill}</div>
-      <div class="hs-sum">${sum}</div>
-      <div class="hs-acts">
-        ${h ? `<button class="pc-textbtn" data-act="${h.enabled ? 'pause' : 'resume'}">${esc(t(h.enabled ? 'pc.pause' : 'pc.resume'))}</button>` : ''}
-        <button class="${h ? 'pc-btn2' : 'pool-cta slim'}" data-act="toggle">${esc(t(h ? 'pc.editBtn' : 'pc.setupBtn'))}</button>
+  row.className = 'bk-row';
+  row.dataset.bk = String(b.book);
+  row.innerHTML = `<div class="bk-sum">
+      <div class="bk-pair">${pcLogo(sym, b.pairId)}<b>${esc(sym)}/${esc(b.quoteSymbol || 'USDT')}</b><span class="pc-dim">#${esc(b.book)}</span></div>
+      <div class="bk-who"><span class="pc-pill">${esc(who.text)}</span></div>
+      <div class="bk-inv"><span class="bk-where ${b.funding === 'deposit' ? 'dep' : 'wal'}">${esc(t(b.funding === 'deposit' ? 'bk.fundDeposit' : 'bk.fundWallet'))}</span><span>${esc(pcAmt(b.invBase, bd))} ${esc(sym)}</span><span>${esc(pcAmt(b.invQuote, qd, 2))} ${esc(b.quoteSymbol || 'USDT')}</span>${short ? `<span class="pc-pill warn">${esc(t('bk.short'))}</span>` : ''}</div>
+      <div class="bk-st"><span class="pc-pill ${st.cls}">${esc(st.text)}</span></div>
+      <div class="bk-acts">
+        <button class="pc-textbtn" data-act="${b.paused ? 'resume' : 'pause'}">${esc(t(b.paused ? 'bk.resume' : 'bk.pause'))}</button>
+        <button class="pc-btn2" data-act="toggle">${esc(t('bk.settings'))}</button>
       </div>
     </div>
-    ${metrics}
-    <div class="hs-editor hide">
-      <div class="pc-label">${esc(t('pc.strategy'))}</div>
-      <div class="hs-tiles">${tiles}</div>
-      <div data-f="mainParams"></div>
-      <div class="pc-label">${esc(t('pc.priceSrc'))}</div>
-      <div class="pc-seg" data-f="src">${segBtn('binance', 'pc.srcBinanceShort')}${segBtn('okx', 'pc.srcOkxShort')}${segBtn('fixed', 'pc.srcFixedShort')}</div>
-      <div class="hs-src-in">
-        <div data-f="symBox" class="pc-input-pre"><span>${esc(t('pc.symbol'))}</span><input data-f="symbol" value="${esc(h?.symbol ? baseTickerOf(h.symbol) : (major || baseSym))}"></div>
-        <div data-f="fixBox" class="pc-input-unit"><input data-f="fixed" inputmode="decimal" placeholder="${esc(t('pc.fixedPricePh'))}" value="${esc(h?.fixedPrice ? String(h.fixedPrice) : '')}"><span>USDT</span></div>
+    <div class="bk-edit${_bkOpen.has(String(b.book)) ? '' : ' hide'}"></div>`;
+  const ed = row.querySelector('.bk-edit');
+  if (_bkOpen.has(String(b.book))) bkEditor(b, ed);
+  for (const btn of row.querySelectorAll('.bk-sum [data-act]')) {
+    btn.onclick = () => {
+      const a = btn.dataset.act;
+      if (a === 'toggle') {
+        const open = ed.classList.toggle('hide') === false;
+        if (open) { _bkOpen.add(String(b.book)); bkEditor(b, ed); } else _bkOpen.delete(String(b.book));
+        return;
+      }
+      bkTx(row, t(a === 'pause' ? 'bk.pausing' : 'bk.resuming'), [{ address: CONFIG.settler, abi: guardBookAbi, functionName: 'pauseBook', args: [account, b.book, a === 'pause'], gas: 150000n }], t(a === 'pause' ? 'bk.paused' : 'bk.resumed'));
+    };
+  }
+  return row;
+}
+
+function bkEditor(b, ed) {
+  const sym = bkSymOf(b), qsym = b.quoteSymbol || 'USDT', bd = b.baseDecimals, qd = b.quoteDecimals;
+  const who = bkWho(b);
+  const view = ed.dataset.who || (who.k === 'other' ? 'bot' : who.k);
+  const fundHtml = b.funding === 'wallet'
+    ? `<p class="pc-help">${esc(t('bk.walletHint'))}</p>
+       <div class="pc-grid2">
+         <div class="pc-input-unit"><input data-f="ib" inputmode="decimal" value="${esc(bkHuman(b.invBase, bd))}"><span>${esc(sym)}</span></div>
+         <div class="pc-input-unit"><input data-f="iq" inputmode="decimal" value="${esc(bkHuman(b.invQuote, qd))}"><span>${esc(qsym)}</span></div>
+       </div>
+       <div class="pc-actions"><button class="pool-cta slim" data-act="inv">${esc(t('bk.saveInv'))}</button><button class="pc-textbtn" data-act="invAll">${esc(t('bk.useAll'))}</button></div>`
+    : `<p class="pc-help">${esc(t('bk.depositHint'))}</p>
+       <div class="pc-grid2">
+         <div class="pc-input-unit"><input data-f="db" inputmode="decimal" placeholder="0"><span>${esc(sym)}</span></div>
+         <div class="pc-input-unit"><input data-f="dq" inputmode="decimal" placeholder="0"><span>${esc(qsym)}</span></div>
+       </div>
+       <div class="pc-actions"><button class="pool-cta slim" data-act="deposit">${esc(t('bk.deposit'))}</button><button class="pc-btn2" data-act="withdraw">${esc(t('bk.withdraw'))}</button></div>`;
+  const seg = (v) => `<button type="button" data-v="${v}"${view === v ? ' class="on"' : ''}>${esc(t('bk.who.' + v))}</button>`;
+  const signers = (b.signers || []).map((s) => `<div class="bk-signer"><span class="mono">${esc(bkShort(s.signer))}</span><span class="pc-dim">${esc(t('bk.until').replace('{d}', bkDate(s.expiry)))}</span><button class="pc-textbtn pc-danger" data-act="unsign" data-a="${esc(s.signer)}">${esc(t('bk.revoke'))}</button></div>`).join('');
+  const lim = b.limit;
+  const wbnbNote = isWbnb(b.base) ? `<p class="pc-help">${esc(t(b.funding === 'wallet' ? 'bk.wbnbWallet' : 'bk.wbnbDeposit'))}</p>` : '';
+  ed.innerHTML = `
+    <div class="bk-sec"><div class="pc-label">${esc(t(b.funding === 'wallet' ? 'bk.secInvWallet' : 'bk.secInvDeposit'))}</div>${fundHtml}${wbnbNote}</div>
+    <div class="bk-sec"><div class="pc-label">${esc(t('bk.secWho'))}</div>
+      ${(b.operatorKind || (b.signers || []).length) && !b.band?.set ? `<p class="bk-warn">${esc(t('bk.noBand'))}</p>` : ''}
+      ${(b.operatorKind || (b.signers || []).length) && !b.limit?.ceilSet ? `<p class="bk-warn">${esc(t('bk.noCeil'))}</p>` : ''}
+      <div class="pc-seg" data-f="who">${seg('platform')}${seg('bot')}${seg('self')}</div>
+      <div data-f="whoBody"></div>
+    </div>
+    <div class="bk-sec">
+      <div class="pc-label">${esc(t('bk.band'))}</div>
+      <p class="pc-help"><b data-f="curPx">${esc(bkRefPrice(b) > 0 ? t('bk.curPrice').replace('{p}', poolPriceStr(bkRefPrice(b))).replace('{q}', qsym) : t('bk.curPriceNone'))}</b></p>
+      <p class="pc-help">${esc(t('bk.bandHint'))}</p>
+      <div class="pc-grid2">
+        <div class="pc-input-unit"><input data-f="lo" inputmode="decimal" placeholder="${esc(t('bk.noLimit'))}" value="${b.band.lo ? esc(poolPriceStr(b.band.lo)) : ''}"><span>${esc(t('bk.low'))}</span></div>
+        <div class="pc-input-unit"><input data-f="hi" inputmode="decimal" placeholder="${esc(t('bk.noLimit'))}" value="${b.band.hi ? esc(poolPriceStr(b.band.hi)) : ''}"><span>${esc(t('bk.high'))}</span></div>
       </div>
-      <p class="pc-help" data-f="srcTip"></p>
-      <div class="pc-label">${esc(t('pc.budget'))}</div>
-      <div class="hs-budget-in">
-        <div class="pc-input-unit"><input data-f="bb" inputmode="decimal" placeholder="${esc(t('pc.noCapPh'))}" value="${esc(budgetVal(h?.budgetBase, bd))}"><span>${esc(baseSym)}</span></div>
-        <div class="pc-input-unit"><input data-f="bq" inputmode="decimal" placeholder="${esc(t('pc.noCapPh'))}" value="${esc(budgetVal(h?.budgetQuote, qd))}"><span>USDT</span></div>
+      <div class="pc-actions"><button class="pc-btn2" data-act="band">${esc(t('bk.saveBand'))}</button></div>
+    </div>
+    <details class="pc-more"><summary><b>${esc(t('pc.advanced'))}</b><span class="pc-dim">${esc(t('bk.advHint'))}</span></summary><div class="pc-more-body">
+      <div class="pc-label">${esc(t('bk.limit'))}</div>
+      <p class="pc-help">${esc(t('bk.limitHint'))}</p>
+      <div class="pc-grid3">
+        <div class="pc-input-unit"><input data-f="lb" inputmode="decimal" placeholder="${esc(t('bk.noLimit'))}" value="${lim.window ? esc(bkHuman(lim.maxBaseOut, bd)) : ''}"><span>${esc(sym)}</span></div>
+        <div class="pc-input-unit"><input data-f="lq" inputmode="decimal" placeholder="${esc(t('bk.noLimit'))}" value="${lim.window ? esc(bkHuman(lim.maxQuoteOut, qd)) : ''}"><span>${esc(qsym)}</span></div>
+        <div class="pc-input-unit"><input data-f="lw" inputmode="numeric" value="${lim.window ? esc(String(Math.round(lim.window / 3600 * 100) / 100)) : '1'}"><span>${esc(t('bk.hours'))}</span></div>
       </div>
-      <p class="pc-help">${esc(t('pc.budgetHint'))}</p>
-      <details class="pc-more" data-f="adv"><summary><b>${esc(t('pc.advanced'))}</b><span class="pc-dim">${esc(t('pc.advancedHint'))}</span></summary><div class="pc-more-body" data-f="advParams"></div></details>
-      <div class="pc-actions hs-foot">
-        <button class="pool-cta slim" data-act="save">${esc(t(!h ? 'pc.start' : h.enabled ? 'pc.save' : 'pc.saveResume'))}</button>
-        <button class="pc-textbtn" data-act="close">${esc(t('pc.cancel'))}</button>
-        ${h ? `<span class="pc-sp"></span><button class="pc-textbtn pc-danger" data-act="stop">${esc(t('pc.stop'))}</button>` : ''}
+      <div class="pc-actions"><button class="pc-btn2" data-act="limit">${esc(t('bk.saveLimit'))}</button><button class="pc-textbtn" data-act="nolimit">${esc(t('bk.clearLimit'))}</button></div>
+      <div class="pc-label">${esc(t('bk.void'))}</div>
+      <p class="pc-help">${esc(t('bk.voidHint'))}</p>
+      <div class="pc-actions"><button class="pc-btn2" data-act="void">${esc(t('bk.voidBtn'))}</button></div>
+    </div></details>
+    <p class="mmx-status" data-f="prog"></p>
+    <p class="pool-err" data-f="err"></p>`;
+  const q = (k) => ed.querySelector(`[data-f="${k}"]`);
+  if (!(bkRefPrice(b) > 0)) {
+    fetch(api(`/ref-price?token=${b.base}`)).then((r) => r.json()).then((j) => {
+      const el = q('curPx');
+      if (el && j && j.price > 0) el.textContent = t('bk.curPrice').replace('{p}', poolPriceStr(Number(j.price))).replace('{q}', qsym);
+    }).catch(() => {});
+  }
+  const renderWho = () => {
+    const v = ed.dataset.who || view;
+    for (const x of q('who').querySelectorAll('button')) x.classList.toggle('on', x.dataset.v === v);
+    const box = q('whoBody');
+    if (v === 'platform') {
+      if (b.operatorKind !== 'platform') {
+        box.innerHTML = `<p class="pc-help">${esc(t('bk.platformHint'))}</p><p class="pc-help">${esc(t('bk.guardNote'))}</p>${bkGuardWarn(b)}<div class="pc-actions"><button class="pool-cta slim" data-act="toPlatform">${esc(t('bk.toPlatform'))}</button></div>`;
+      } else {
+        box.innerHTML = '';
+        bkHostEditor(b, box);
+      }
+    } else if (v === 'bot') {
+      box.innerHTML = `${signers ? `<div class="bk-signers">${signers}</div>` : `<p class="pc-dim">${esc(t('bk.noSigner'))}</p>`}
+        <div class="bk-add-signer">
+          <input data-f="sa" placeholder="${esc(t('bk.signerPh'))}" spellcheck="false">
+          <div class="pc-input-unit"><input data-f="sd" inputmode="numeric" value="90"><span>${esc(t('bk.days'))}</span></div>
+          <button class="pc-btn2" data-act="sign">${esc(t('bk.addSigner'))}</button>
+        </div>
+        <p class="pc-help">${esc(t('bk.botHint'))} <a class="pc-textbtn" data-route href="/pool/api">${esc(t('bk.toApi'))}</a></p>
+        ${b.operatorKind === 'other' ? `<p class="pc-help">${esc(t('bk.otherOp').replace('{a}', bkShort(b.operator)))} <button class="pc-textbtn pc-danger" data-act="unop">${esc(t('bk.revoke'))}</button></p>` : ''}`;
+      bindRoutes(box);
+    } else {
+      box.innerHTML = `<p class="pc-help">${esc(t('bk.selfHint'))} <a class="pc-textbtn" href="/api.html">${esc(t('nav.apiDocs'))}</a></p>`;
+    }
+    bkBindActs(b, ed, box);
+  };
+  for (const x of q('who').querySelectorAll('button')) x.onclick = () => { ed.dataset.who = x.dataset.v; renderWho(); };
+  renderWho();
+  bkBindActs(b, ed, ed);
+}
+
+let _bkDataDays = 7, _bkDataSeq = 0;
+async function dataRender() { await pcGate('dataGate', 'dataBody', (d) => bkData(d, _bkDataDays), 'books'); }
+
+async function apiReadyRender() {
+  await pcGate('apiReadyGate', 'apiReadyBody', (d) => {
+    const books = (d.books || []).filter((b) => !b.error);
+    const ok = (v) => `<b class="${v ? 'up' : 'down'}">${esc(t(v ? 'mk.yes' : 'mk.no'))}</b>`;
+    $('apiReadyBody').innerHTML = !books.length ? `<p class="pc-dim">${esc(t('bk.none'))}</p>` : `
+      <div class="bk-data-table bk-ready">
+        <div class="bk-data-row bk-data-hd"><span>${esc(t('bk.pair'))}</span><span>${esc(t('mk.colSigner'))}</span><span>${esc(t('bk.band'))}</span><span>${esc(t('bk.limit'))}</span></div>
+        ${books.map((b) => `<div class="bk-data-row"><span class="bk-data-name">${esc(bkSymOf(b))}/${esc(b.quoteSymbol || 'USDT')} <i class="pc-dim">#${esc(b.book)}</i></span><span>${esc(b.operatorKind === 'platform' ? t('bk.whoPlatform') : (b.signers || []).length ? (b.signers || []).map((s) => bkShort(s.signer)).join(', ') : t('mk.selfSign'))}</span>${ok(b.band?.set)}${ok(b.limit?.ceilSet)}</div>`).join('')}
       </div>
-      <p class="mmx-status" data-f="prog"></p>
-      <p class="pool-err" data-f="err"></p>
+      <p class="pc-help">${esc(t('mk.readyHint'))} <a class="pc-textbtn" data-route href="/pool/books">${esc(t('mk.toBooks'))}</a></p>`;
+    bindRoutes($('apiReadyBody'));
+  }, 'books');
+}
+
+async function bkData(d, days) {
+  const box = $('bkData'); if (!box) return;
+  _bkDataDays = days;
+  const seq = ++_bkDataSeq;
+  const books = (d.books || []).filter((b) => !b.error);
+  if (!books.length) { box.innerHTML = ''; return; }
+  const tabs = [1, 7, 30].map((n) => `<button type="button" data-d="${n}"${n === days ? ' class="on"' : ''}>${esc(t('bk.rpDays').replace('{n}', n))}</button>`).join('');
+  const head = `<div class="bk-rp-head"><div class="pc-label">${esc(t('bk.dataTitle'))}</div><div class="pc-seg pc-seg-sm">${tabs}</div></div>`;
+  box.innerHTML = `${head}<p class="pc-dim">${esc(t('pc.loading'))}</p>`;
+  const bind = () => { for (const x of box.querySelectorAll('[data-d]')) x.onclick = () => bkData(d, Number(x.dataset.d)); };
+  bind();
+  const tk = pcSession();
+  const rows = [];
+  let next = 0;
+  const work = async () => {
+    while (next < books.length) {
+      const b = books[next++];
+      try {
+        const res = await fetch(api(`/mm/books/report?owner=${account}&book=${b.book}&days=${days}`), { headers: tk ? { 'x-mm-session': tk } : {} });
+        const r = await res.json().catch(() => null);
+        if (res.ok && r) rows.push({ b, r });
+      } catch {}
+    }
+  };
+  await Promise.all([work(), work(), work()]);
+  if (seq !== _bkDataSeq) return;
+  if (!rows.length) { box.innerHTML = `${head}<p class="pc-dim">${esc(t('bk.rpFail'))}</p>`; bind(); return; }
+  rows.sort((x, y) => Number(x.b.book) - Number(y.b.book));
+  const qs = new Set(rows.map((x) => x.b.quoteSymbol || 'USDT'));
+  const unit = qs.size === 1 ? ` ${[...qs][0]}` : '';
+  const money = (v) => (v === null || v === undefined ? '-' : `${v < 0 ? '-' : ''}${fmt(Math.abs(v), Math.abs(v) >= 100 ? 2 : 4)}`);
+  const pct = (v) => (v === null || v === undefined ? '-' : `${fmt(v, 1)}%`);
+  const sum = (f) => rows.reduce((a, x) => a + (Number(f(x.r)) || 0), 0);
+  const pnls = rows.filter((x) => x.r.pnlVsHold !== null);
+  const pnl = pnls.length ? pnls.reduce((a, x) => a + x.r.pnlVsHold, 0) : null;
+  const ups = rows.filter((x) => x.r.uptimePct !== null);
+  const up = ups.length ? ups.reduce((a, x) => a + x.r.uptimePct, 0) / ups.length : null;
+  const cls = (v) => (v === null ? '' : v >= 0 ? 'up' : 'down');
+  const line = (x) => `<div class="bk-data-row"><span class="bk-data-name">${pcLogo(bkSymOf(x.b), x.b.pairId, true)}${esc(bkSymOf(x.b))}/${esc(x.b.quoteSymbol || 'USDT')} <i class="pc-dim">#${esc(x.b.book)}</i></span><b class="${cls(x.r.pnlVsHold)}">${esc(x.r.pnlVsHold === null ? '-' : (x.r.pnlVsHold > 0 ? '+' : '') + money(x.r.pnlVsHold))}</b><span>${esc(money(x.r.volume))}</span><span>${esc(pct(x.r.uptimePct))}</span><span>${esc(money(x.r.fees))}</span></div>`;
+  box.innerHTML = `${head}
+    <div class="bk-rp-grid">
+      <div class="bk-rp-main"><span class="pc-dim">${esc(t('bk.rpPnl'))}</span><b class="${cls(pnl)}">${esc(pnl === null ? '-' : (pnl > 0 ? '+' : '') + money(pnl) + unit)}</b></div>
+      <div><span class="pc-dim">${esc(t('bk.rpVolume'))}</span><b>${esc(money(sum((r) => r.volume)) + unit)}</b><span class="pc-dim">${esc(t('bk.rpFills').replace('{n}', sum((r) => r.fills)))}</span></div>
+      <div><span class="pc-dim">${esc(t('bk.rpUptime'))}</span><b>${esc(pct(up))}</b><span class="pc-dim">${esc(t('bk.dataAvg'))}</span></div>
+      <div><span class="pc-dim">${esc(t('bk.rpFees'))}</span><b>${esc(money(sum((r) => r.fees)) + unit)}</b></div>
+    </div>
+    <div class="bk-data-table">
+      <div class="bk-data-row bk-data-hd"><span>${esc(t('bk.pair'))}</span><span>${esc(t('bk.rpPnlShort'))}</span><span>${esc(t('bk.rpVolume'))}</span><span>${esc(t('bk.rpUptime'))}</span><span>${esc(t('bk.rpFees'))}</span></div>
+      ${rows.map(line).join('')}
+    </div>
+    <p class="pc-help">${esc(t('bk.rpHint'))}</p>`;
+  bind();
+}
+
+async function bkHostEditor(b, box) {
+  const strategies = await pcStrategies();
+  const h = b.hosted;
+  const sym = bkSymOf(b), major = majorTicker(sym);
+
+  const srcOf = (v) => (v === 'binance' || v === 'okx' || v === 'cex' ? 'cex' : v === 'pancake' ? 'pancake' : v ? 'curve' : '');
+  const st = { strategy: h?.strategy && strategies.some((s) => s.id === h.strategy) ? h.strategy : 'auto', src: srcOf(h?.priceSource) || (major ? 'cex' : 'curve') };
+  const tiles = strategies.map((s) => `<button type="button" class="hs-tile${s.id === st.strategy ? ' on' : ''}" data-s="${esc(s.id)}"><b>${esc(pcLang(s.name))}</b><span>${esc(pcLang(s.desc))}</span></button>`).join('');
+  const segBtn = (v, k) => `<button type="button" data-v="${v}"${st.src === v ? ' class="on"' : ''}>${esc(t(k))}</button>`;
+  box.innerHTML = `${h ? `<p class="hs-status">${esc(pcStatusText(h))}</p>` : ''}
+    <div class="hs-tiles">${tiles}</div>
+    <div data-h="mainParams"></div>
+    <div class="pc-label">${esc(t('pc.priceSrc'))}</div>
+    <div class="pc-seg" data-h="src">${segBtn('curve', 'pc.srcCurveShort')}${segBtn('cex', 'pc.srcCexShort')}${segBtn('pancake', 'pc.srcPancakeShort')}</div>
+    <p class="pc-help" data-h="srcTip"></p>
+    <div class="hs-src-in">
+      <div data-h="symBox" class="pc-input-pre"><span>${esc(t('pc.symbol'))}</span><input data-h="symbol" value="${esc(h?.symbol ? baseTickerOf(h.symbol) : (major || sym))}"></div>
+      <div data-h="fixBox" class="pc-input-unit"><input data-h="fixed" inputmode="decimal" placeholder="${esc(t('pc.fixedPricePh'))}" value="${esc(h?.fixedPrice ? String(h.fixedPrice) : '')}"><span>USDT</span></div>
+    </div>
+    <details class="pc-more" data-h="adv"><summary><b>${esc(t('pc.advanced'))}</b><span class="pc-dim">${esc(t('pc.advancedHint'))}</span></summary><div class="pc-more-body" data-h="advParams"></div></details>
+    <div class="pc-actions">
+      <button class="pool-cta slim" data-act="host">${esc(t(!h ? 'pc.start' : h.enabled ? 'pc.save' : 'pc.saveResume'))}</button>
+      ${h && h.enabled ? `<button class="pc-textbtn" data-act="hostPause">${esc(t('pc.pause'))}</button>` : ''}
+      <span class="pc-sp"></span>
+      ${h ? `<button class="pc-textbtn" data-act="unhost">${esc(t('pc.stop'))}</button>` : ''}
+      <button class="pc-textbtn pc-danger" data-act="unop">${esc(t('bk.revokeHost'))}</button>
     </div>`;
-  const q = (k) => row.querySelector(`[data-f="${k}"]`);
+  const q = (k) => box.querySelector(`[data-h="${k}"]`);
   const renderParams = () => {
-    const def = strategies.find((s) => s.id === row.dataset.strategy) || { params: [] };
-    const cur = h && h.strategy === def.id ? (h.params || {}) : {};
+    const def = strategies.find((s) => s.id === st.strategy) || { params: [] };
+    const cur = h && h.strategy === def.id ? (h.strategyParams || {}) : {};
     const main = MAIN_PARAMS[def.id] || [];
     const field = (ps) => {
       const v = cur[ps.key] ?? ps.default;
       const unit = ps.unit ? pcLang(ps.unit) : '';
+      if (ps.type === 'bool') return `<label class="pc-check"><input type="checkbox" data-p="${esc(ps.key)}"${v ? ' checked' : ''}><span><b>${esc(pcLang(ps.label))}</b><span class="pc-dim">${esc(pcLang(ps.help))}</span></span></label>`;
       let input;
       if (ps.type === 'select') input = `<div class="pc-seg pc-seg-sm" data-p="${esc(ps.key)}" data-val="${esc(String(v))}">${ps.options.map((o) => `<button type="button" data-v="${esc(o.value)}"${String(o.value) === String(v) ? ' class="on"' : ''}>${esc(pcLang(o.label))}</button>`).join('')}</div>`;
-      else if (ps.type === 'bool') return `<label class="pc-check"><input type="checkbox" data-p="${esc(ps.key)}"${v ? ' checked' : ''}><span><b>${esc(pcLang(ps.label))}</b><span class="pc-dim">${esc(pcLang(ps.help))}</span></span></label>`;
       else {
         const val = (ps.key === 'lo' || ps.key === 'hi') ? (Number(v) > 0 ? String(v) : '') : String(v);
         input = unit ? `<div class="pc-input-unit"><input data-p="${esc(ps.key)}" inputmode="decimal" value="${esc(val)}"><span>${esc(unit)}</span></div>` : `<input data-p="${esc(ps.key)}" inputmode="decimal" value="${esc(val)}">`;
@@ -5965,154 +6714,441 @@ function pcPairRow(p, strategies, ov) {
     q('mainParams').innerHTML = mainPs.length ? `<div class="pc-grid2">${mainPs.map(field).join('')}</div>` : '';
     q('advParams').innerHTML = advPs.map(field).join('');
     q('adv').hidden = !advPs.length;
-    for (const sg of row.querySelectorAll('.pc-seg[data-p]')) for (const b of sg.querySelectorAll('button')) b.onclick = () => { sg.dataset.val = b.dataset.v; for (const x of sg.querySelectorAll('button')) x.classList.toggle('on', x === b); };
+    for (const sg of box.querySelectorAll('.pc-seg[data-p]')) for (const x of sg.querySelectorAll('button')) x.onclick = () => { sg.dataset.val = x.dataset.v; for (const y of sg.querySelectorAll('button')) y.classList.toggle('on', y === x); };
   };
   const renderSrc = () => {
-    const s = row.dataset.src;
-    for (const b of q('src').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === s);
-    q('symBox').hidden = s === 'fixed'; q('fixBox').hidden = s !== 'fixed';
-    q('srcTip').textContent = t(s === 'fixed' ? 'pc.srcFixedTip' : 'pc.srcExtTip');
-    if (s === 'fixed' && !q('fixed').value) {
-      fetch(api(`/ref-price?token=${p.base}`)).then((r) => r.json()).then((j) => { if (j && j.price > 0 && !q('fixed').value) q('fixed').value = poolPriceStr(Number(j.price)); }).catch(() => {});
+    for (const x of q('src').querySelectorAll('button')) x.classList.toggle('on', x.dataset.v === st.src);
+    q('symBox').hidden = st.src !== 'cex'; q('fixBox').hidden = st.src !== 'curve';
+    q('srcTip').textContent = t(st.src === 'cex' ? 'pc.srcCexTip' : st.src === 'pancake' ? 'pc.srcPancakeTip' : 'pc.srcCurveTip');
+    if (st.src === 'curve' && !q('fixed').value) {
+      const p = allPairs.find((x) => String(x.pairId) === String(b.pairId));
+      if (p && Number(p.lastPrice) > 0) q('fixed').value = poolPriceStr(Number(p.lastPrice));
+      else fetch(api(`/ref-price?token=${b.base}`)).then((r) => r.json()).then((j) => { if (j && j.price > 0 && !q('fixed').value) q('fixed').value = poolPriceStr(Number(j.price)); }).catch(() => {});
     }
   };
-  for (const tl of row.querySelectorAll('.hs-tile')) tl.onclick = () => { row.dataset.strategy = tl.dataset.s; for (const x of row.querySelectorAll('.hs-tile')) x.classList.toggle('on', x === tl); renderParams(); };
-  for (const b of q('src').querySelectorAll('button')) b.onclick = () => { row.dataset.src = b.dataset.v; renderSrc(); };
+  for (const tl of box.querySelectorAll('.hs-tile')) tl.onclick = () => { st.strategy = tl.dataset.s; for (const x of box.querySelectorAll('.hs-tile')) x.classList.toggle('on', x === tl); renderParams(); };
+  for (const x of q('src').querySelectorAll('button')) x.onclick = () => { st.src = x.dataset.v; renderSrc(); };
   renderParams(); renderSrc();
-  const ed = row.querySelector('.hs-editor');
-  if (!h && _pcAdded.has(String(p.pairId))) ed.classList.remove('hide');
-  for (const b of row.querySelectorAll('[data-act]')) {
-    b.onclick = () => {
-      const a = b.dataset.act;
-      if (a === 'toggle') { ed.classList.toggle('hide'); return; }
-      if (a === 'close') { ed.classList.add('hide'); return; }
-      if (a === 'stop') return pcStopHost(p, row);
-      if (a === 'pause') return pcSubmitHost(p, row, false);
-      return pcSubmitHost(p, row, true);
-    };
-  }
-  return row;
+  box._hostState = st;
+  bkBindActs(b, box.closest('.bk-edit'), box);
 }
-async function pcSubmitHost(p, row, enabled) {
-  const q = (k) => row.querySelector(`[data-f="${k}"]`);
-  const ed = row.querySelector('.hs-editor');
-  const err = q('err'), prog = q('prog');
-  err.textContent = ''; prog.textContent = '';
-  const showErr = (m) => { ed.classList.remove('hide'); err.textContent = m; };
-  if (!account || !prov()) { showErr(t('pool.needWallet')); return; }
-  const strategies = await pcStrategies();
-  const strategy = row.dataset.strategy;
-  const def = strategies.find((s) => s.id === strategy);
-  if (!def) { showErr(t('pc.needStrategy')); return; }
 
+async function bkSubmitHost(b, box, enabled, say) {
+  const strategies = await pcStrategies();
+  const st = box._hostState || { strategy: 'auto', src: 'curve' };
+  const def = strategies.find((s) => s.id === st.strategy);
+  if (!def) throw Object.assign(new Error('strategy'), { userMsg: t('pc.needStrategy') });
   const params = {};
   for (const ps of def.params) {
-    const el = row.querySelector(`[data-p="${ps.key}"]`); if (!el) continue;
+    const el = box.querySelector(`[data-p="${ps.key}"]`); if (!el) continue;
     if (ps.type === 'bool') params[ps.key] = el.checked;
     else if (ps.type === 'select') params[ps.key] = el.dataset.val;
-    else { const n = Number(String(el.value).replace(/,/g, '')); if (!Number.isFinite(n) || String(el.value).trim() === '') { if (!MAIN_PARAMS[strategy]?.includes(ps.key)) q('adv').open = true; showErr(t('pc.badParam').replace('{p}', pcLang(ps.label))); el.focus(); return; } params[ps.key] = n; }
+    else { const n = Number(String(el.value).replace(/,/g, '')); if (!Number.isFinite(n) || String(el.value).trim() === '') throw Object.assign(new Error('param'), { userMsg: t('pc.badParam').replace('{p}', pcLang(ps.label)) }); params[ps.key] = n; }
   }
-  const priceSource = row.dataset.src;
-  const symbol = priceSource === 'fixed' ? '' : String(q('symbol').value || '').trim().toUpperCase();
-  const fixedPrice = priceSource === 'fixed' ? String(q('fixed').value || '').replace(/,/g, '').trim() : '';
-  if (priceSource !== 'fixed' && !/^[A-Z0-9]{2,15}$/.test(symbol)) { showErr(t('pc.needSymbol')); return; }
-  if (priceSource === 'fixed' && !(Number(fixedPrice) > 0)) { showErr(t('pc.needFixed')); return; }
-  const bd = Number(p.baseDecimals ?? 18), qd = Number(p.quoteDecimals ?? 18);
-  const toRaw = (v, d) => { const s = String(v || '').replace(/,/g, '').trim(); if (!s) return ''; return parseUnits(s, d).toString(); };
-  let budgetBase, budgetQuote;
-  try { budgetBase = toRaw(q('bb').value, bd); budgetQuote = toRaw(q('bq').value, qd); } catch { showErr(t('pc.badBudget')); return; }
-  for (const b of row.querySelectorAll('button')) b.disabled = true;
-  const st = enabled ? prog : (row.querySelector('.hs-status') || prog);
-  try {
-    prog.style.color = 'var(--muted)';
-    if (enabled) await pcEnsureAllowanceMode((m) => { st.textContent = m; });
-    prog.style.color = 'var(--muted)'; st.textContent = t('pc.stSign');
-    await ensureChainClock();
-    const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
-    const typedData = {
-      types: {
-        EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
-        MMHost: [
-          { name: 'maker', type: 'address' }, { name: 'pairId', type: 'uint256' }, { name: 'strategy', type: 'string' }, { name: 'params', type: 'string' },
-          { name: 'priceSource', type: 'string' }, { name: 'symbol', type: 'string' }, { name: 'fixedPrice', type: 'string' },
-          { name: 'budgetBase', type: 'string' }, { name: 'budgetQuote', type: 'string' }, { name: 'enabled', type: 'bool' },
-          { name: 'deadline', type: 'uint256' }, { name: 'nonce', type: 'uint256' },
-        ],
-      },
-      domain: { name: 'SorDexHostedMM', version: '3', chainId: CONFIG.chainId, verifyingContract: CONFIG.settler },
-      primaryType: 'MMHost',
-      message: { maker: account, pairId: String(p.pairId), strategy, params: canonicalParams(params), priceSource, symbol, fixedPrice, budgetBase, budgetQuote, enabled, deadline: String(deadline), nonce },
-    };
-    const signature = await prov().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
-    st.textContent = t('pc.stSubmit');
-    const r = await fetch(api('/mm/host'), { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ maker: account, pairId: String(p.pairId), strategy, params, priceSource, symbol, fixedPrice, budgetBase, budgetQuote, enabled, signature, deadline, nonce }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { st.textContent = ''; showErr(pcApiErr(j, t('pc.hostFail'))); for (const b of row.querySelectorAll('button')) b.disabled = false; return; }
-    _pcAdded.delete(String(p.pairId));
-    toast(t(enabled ? 'pc.hostSaved' : 'pc.hostPausedMsg'), 'ok', 2500);
-    pcRenderHost();
-  } catch (e) {
-    st.textContent = '';
-    showErr(isRejected(e) ? t('pc.signRejected') : (e?.userMsg || t('pc.hostFail')));
-    for (const b of row.querySelectorAll('button')) b.disabled = false;
-  }
+  const priceSource = st.src;
+  const symbol = priceSource === 'cex' ? String(box.querySelector('[data-h="symbol"]')?.value || '').trim().toUpperCase() : '';
+
+  const fixedPrice = priceSource === 'curve' ? String(box.querySelector('[data-h="fixed"]')?.value || '').replace(/,/g, '').trim() : '';
+  if (priceSource === 'cex' && !/^[A-Z0-9]{2,15}$/.test(symbol)) throw Object.assign(new Error('symbol'), { userMsg: t('pc.needSymbol') });
+  if (priceSource === 'curve' && !(Number(fixedPrice) > 0)) throw Object.assign(new Error('price'), { userMsg: t('pc.needFixed') });
+  await bkPostHost(b.book, st.strategy, params, priceSource, symbol, fixedPrice, enabled, say);
 }
-async function pcStopHost(p, row) {
-  const q = (k) => row.querySelector(`[data-f="${k}"]`);
-  if (!window.confirm(t('pc.stopAsk'))) return;
-  const err = q('err'), prog = q('prog'); err.textContent = '';
-  for (const b of row.querySelectorAll('button')) b.disabled = true;
-  try {
-    prog.style.color = 'var(--muted)'; prog.textContent = t('pc.stSign');
-    await ensureChainClock();
-    const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
-    const signature = await signMMAction('MMUnsubscribe', p.pairId, null, deadline, nonce);
-    const r = await fetch(api('/mm/unsubscribe'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ maker: account, pairId: String(p.pairId), signature, deadline, nonce }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { prog.textContent = ''; err.textContent = pcApiErr(j, t('pc.hostFail')); for (const b of row.querySelectorAll('button')) b.disabled = false; return; }
-    toast(t('pc.stopped'), 'ok', 2500);
-    pcRenderHost();
-  } catch (e) {
-    prog.textContent = '';
-    err.textContent = isRejected(e) ? t('pc.signRejected') : t('pc.hostFail');
-    for (const b of row.querySelectorAll('button')) b.disabled = false;
-  }
+async function bkPostHost(book, strategy, params, priceSource, symbol, fixedPrice, enabled, say) {
+  say(t('pc.stSign'));
+  await ensureChainClock();
+  const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
+  const typedData = {
+    types: {
+      EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+      MMHost: [
+        { name: 'maker', type: 'address' }, { name: 'book', type: 'uint32' }, { name: 'strategy', type: 'string' }, { name: 'params', type: 'string' },
+        { name: 'priceSource', type: 'string' }, { name: 'symbol', type: 'string' }, { name: 'fixedPrice', type: 'string' },
+        { name: 'enabled', type: 'bool' }, { name: 'deadline', type: 'uint256' }, { name: 'nonce', type: 'uint256' },
+      ],
+    },
+    domain: { name: 'SorDexHostedMM', version: '15', chainId: CONFIG.chainId, verifyingContract: CONFIG.settler },
+    primaryType: 'MMHost',
+    message: { maker: account, book: String(book), strategy, params: canonicalParams(params), priceSource, symbol, fixedPrice, enabled, deadline: String(deadline), nonce },
+  };
+  const signature = await prov().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
+  say(t('pc.stSubmit'));
+  const r = await fetch(api('/mm/host'), { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ maker: account, book: String(book), strategy, params, priceSource, symbol, fixedPrice, enabled, signature, deadline, nonce }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error('host'), { userMsg: pcApiErr(j, t('pc.hostFail')) });
 }
-async function pcAuthHost() {
-  const err = $('hsErr'); err.textContent = '';
-  if (!wallet) { err.textContent = t('pool.needWallet'); return; }
-  if (!(await fetchBotAgent())) { err.textContent = t('pc.hostDown'); return; }
-  if (!(await poolConfirmHost())) return;
-  try {
-    const h = await sendContractTx({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'setHost', args: [CONFIG.mmHost, agentExpiryWanted()], account, gas: 150000n });
-    toast(t('pc.stConfirming'), 'info', 2000);
-    await waitOk(h);
-    toast(t('pc.hostAuthed'), 'ok', 2500);
-    pcRenderHost();
-  } catch (e) { err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail')); }
-}
-async function pcRevokeHost() {
-  const err = $('hsErr'); err.textContent = '';
-  if (!window.confirm(t('pc.hostRevokeAsk'))) return;
-  try {
-    const h = await sendContractTx({ address: CONFIG.settler, abi: settlerAgentAbi, functionName: 'setHost', args: [CONFIG.mmHost, 0n], account, gas: 150000n });
-    await waitOk(h);
-    toast(t('pc.hostRevoked'), 'ok', 2500);
-    pcRenderHost();
-  } catch (e) { err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail')); }
+async function bkUnhost(book, say) {
+  say(t('pc.stSign'));
+  await ensureChainClock();
+  const deadline = Math.floor(chainNow()) + 600, nonce = String(Date.now());
+  const typedData = {
+    types: {
+      EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+      MMUnhost: [{ name: 'maker', type: 'address' }, { name: 'book', type: 'uint32' }, { name: 'deadline', type: 'uint256' }, { name: 'nonce', type: 'uint256' }],
+    },
+    domain: { name: 'SorDexHostedMM', version: '15', chainId: CONFIG.chainId, verifyingContract: CONFIG.settler },
+    primaryType: 'MMUnhost',
+    message: { maker: account, book: String(book), deadline: String(deadline), nonce },
+  };
+  const signature = await prov().request({ method: 'eth_signTypedData_v4', params: [account, JSON.stringify(typedData)] });
+  const r = await fetch(api('/mm/unhost'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ maker: account, book: String(book), signature, deadline, nonce }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && r.status !== 404) throw Object.assign(new Error('unhost'), { userMsg: pcApiErr(j, t('pc.hostFail')) });
 }
 
-async function pcPauseAll(want) {
-  const err = $('hsErr'); err.textContent = '';
-  if (!wallet) { err.textContent = t('pool.needWallet'); return; }
-  if (want && !window.confirm(t('pool.pauseAsk'))) return;
+async function bkEnsureAllowance(token, need, say, sym, reserve = 0n) {
+  if (need <= 0n) return;
+  await ensureWrapped(token, need, say);
+  const want = need + reserve;
+  const cur = await pub.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [account, CONFIG.exchange] });
+  if (cur >= want) return;
+  say(t('bk.stApprove').replace('{sym}', sym));
+  const h = await sendContractTx({ address: token, abi: erc20Abi, functionName: 'approve', args: [CONFIG.exchange, want], account });
+  await waitOk(h);
+}
+
+async function bkTx(scope, startMsg, txs, doneMsg) {
+  const prog = scope.querySelector('[data-f="prog"]') || $('bkProg'), err = scope.querySelector('[data-f="err"]') || $('bkErr');
+  err.textContent = '';
+  const btns = [...scope.querySelectorAll('button')];
+  btns.forEach((x) => { x.disabled = true; });
   try {
-    const h = await sendContractTx({ address: CONFIG.settler, abi: quotingPauseAbi, functionName: 'setQuotingPaused', args: [account, want], account, gas: 120000n });
-    await waitOk(h);
-    toast(t(want ? 'pc.allPausedMsg' : 'pc.allResumedMsg'), 'ok', 2500);
-    pcRenderHost();
-  } catch (e) { err.textContent = isRejected(e) ? t('pool.userRejected') : txErrMsg(e, t('pc.txFail')); }
+    prog.style.color = 'var(--muted)'; prog.textContent = startMsg;
+    for (const tx of txs) { const h = await sendContractTx({ ...tx, account }); await waitOk(h); }
+    prog.textContent = '';
+    toast(doneMsg, 'ok', 2500);
+    await bkRender();
+  } catch (e) {
+    prog.textContent = '';
+    err.textContent = isRejected(e) ? t('pool.userRejected') : (e?.userMsg || txErrMsg(e, t('pc.txFail')));
+    btns.forEach((x) => { x.disabled = false; });
+  }
+}
+
+async function bkRun(scope, fn, doneMsg) {
+  const prog = scope.querySelector('[data-f="prog"]') || $('bkProg'), err = scope.querySelector('[data-f="err"]') || $('bkErr');
+  err.textContent = '';
+  const btns = [...scope.querySelectorAll('button')];
+  btns.forEach((x) => { x.disabled = true; });
+  const say = (m) => { prog.style.color = 'var(--muted)'; prog.textContent = m; };
+  try {
+    if (!account || !wallet) throw Object.assign(new Error('wallet'), { userMsg: t('pool.needWallet') });
+    await fn(say);
+    prog.textContent = '';
+    toast(doneMsg, 'ok', 2500);
+    await bkRender();
+  } catch (e) {
+    prog.textContent = '';
+    err.textContent = isRejected(e) ? t('pool.userRejected') : (e?.userMsg || txErrMsg(e, t('pc.txFail')));
+    btns.forEach((x) => { x.disabled = false; });
+  }
+}
+
+function bkBindActs(b, ed, scope) {
+  const q = (k) => ed.querySelector(`[data-f="${k}"]`);
+  const sym = bkSymOf(b), qsym = b.quoteSymbol || 'USDT', bd = b.baseDecimals, qd = b.quoteDecimals;
+  const bad = (k) => { throw Object.assign(new Error(k), { userMsg: t(k) }); };
+  const num = (k, d) => { try { return bkRaw(q(k)?.value, d); } catch { return bad('bk.badAmount'); } };
+  for (const btn of scope.querySelectorAll('[data-act]')) {
+    if (btn.closest('.bk-sum')) continue;
+    const a = btn.dataset.act;
+    btn.onclick = async () => {
+      if (a === 'inv') return bkRun(ed, async (say) => {
+        const nb = num('ib', bd), nq = num('iq', qd);
+        const w = _bk?.wallet || {};
+        const allocAfter = (tok, cur, next) => BigInt(w[tok.toLowerCase()]?.allocated ?? '0') - BigInt(cur) + next;
+        await bkEnsureAllowance(b.base, allocAfter(b.base, b.invBase, nb), say, sym);
+        await bkEnsureAllowance(b.quote, allocAfter(b.quote, b.invQuote, nq), say, qsym);
+        say(t('bk.stConfirm'));
+        await waitOk(await sendContractTx({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'setWalletInventory', args: [b.book, nb, nq], account }));
+      }, t('bk.invSaved'));
+      if (a === 'invAll') {
+        const [bb, bq] = await Promise.all([
+          pub.readContract({ address: b.base, abi: erc20Abi, functionName: 'balanceOf', args: [account] }).catch(() => null),
+          pub.readContract({ address: b.quote, abi: erc20Abi, functionName: 'balanceOf', args: [account] }).catch(() => null),
+        ]);
+        const w = _bk?.wallet || {};
+        const others = (tok, cur) => BigInt(w[tok.toLowerCase()]?.allocated ?? '0') - BigInt(cur);
+        if (bb !== null) { const v = (await withSpare(b.base, bb)) - others(b.base, b.invBase); q('ib').value = formatUnits(v > 0n ? v : 0n, bd); }
+        if (bq !== null) { const v = bq - others(b.quote, b.invQuote); q('iq').value = formatUnits(v > 0n ? v : 0n, qd); }
+        return;
+      }
+      if (a === 'deposit') return bkRun(ed, async (say) => {
+        const db = num('db', bd), dq = num('dq', qd);
+        if (db === 0n && dq === 0n) bad('bk.needAmount');
+
+        if (db > 0n) await bkEnsureAllowance(b.base, db, say, sym, await mmAllocated(b.base));
+        if (dq > 0n) await bkEnsureAllowance(b.quote, dq, say, qsym, await mmAllocated(b.quote));
+        say(t('bk.stConfirm'));
+        await waitOk(await sendContractTx({ address: CONFIG.exchange, abi: exBookAbi, functionName: 'depositToBook', args: [b.book, db, dq], account }));
+      }, t('bk.deposited'));
+      if (a === 'withdraw') return bkRun(ed, async (say) => {
+        const db = num('db', bd), dq = num('dq', qd);
+        if (db === 0n && dq === 0n) bad('bk.needAmount');
+        if (db > BigInt(b.invBase) || dq > BigInt(b.invQuote)) bad('bk.overWithdraw');
+        say(t('bk.stConfirm'));
+        await waitOk(await sendContractTx({ address: CONFIG.exchange, abi: exBookAbi, functionName: 'withdrawFromBook', args: [b.book, db, dq], account }));
+      }, t('bk.withdrawn'));
+      if (a === 'toPlatform') return bkRun(ed, async (say) => {
+        if (!CONFIG.mmHost) bad('pc.hostDown');
+        say(t('bk.stConfirm'));
+        const calls = [encodeFunctionData({ abi: guardBookAbi, functionName: 'setBookOperator', args: [b.book, CONFIG.mmHost, MAX_U64] }), ...bkGuardCalls(b.book, bkGuardState(b), bkRefPrice(b))];
+        await waitOk(await sendContractTx({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'multicall', args: [calls], account }));
+      }, t('bk.platformOn'));
+      if (a === 'host' || a === 'hostPause') return bkRun(ed, (say) => bkSubmitHost(b, scope, a === 'host', say), t(a === 'host' ? 'pc.hostSaved' : 'pc.hostPausedMsg'));
+      if (a === 'unhost') { if (!window.confirm(t('bk.unhostAsk'))) return; return bkRun(ed, (say) => bkUnhost(b.book, say), t('pc.stopped')); }
+      if (a === 'unop') {
+        if (!window.confirm(t('bk.unopAsk'))) return;
+        return bkRun(ed, async (say) => {
+          if (b.hosted) { try { await bkUnhost(b.book, say); } catch {} }
+          say(t('bk.stConfirm'));
+          await waitOk(await sendContractTx({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'setBookOperator', args: [b.book, b.operator || CONFIG.mmHost, 0n], account, gas: 200000n }));
+        }, t('bk.opRevoked'));
+      }
+      if (a === 'sign') return bkRun(ed, async (say) => {
+        const addr = String(q('sa')?.value || '').trim();
+        const days = Math.floor(Number(q('sd')?.value || 0));
+        if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) bad('bk.badSigner');
+        if (addr.toLowerCase() === account.toLowerCase()) bad('bk.signerSelf');
+        if (!(days >= 1 && days <= 3650)) bad('bk.badDays');
+        await ensureChainClock();
+        say(t('bk.stConfirm'));
+        const calls = [encodeFunctionData({ abi: guardBookAbi, functionName: 'setBookSigner', args: [b.book, addr, BigInt(Math.floor(chainNow()) + days * 86400)] }), ...bkGuardCalls(b.book, bkGuardState(b), bkRefPrice(b))];
+        await waitOk(await sendContractTx({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'multicall', args: [calls], account }));
+      }, t('bk.signerAdded'));
+      if (a === 'unsign') {
+        if (!window.confirm(t('bk.unsignAsk'))) return;
+        return bkTx(ed, t('bk.stConfirm'), [{ address: CONFIG.settler, abi: guardBookAbi, functionName: 'setBookSigner', args: [b.book, btn.dataset.a, 0n], gas: 150000n }], t('bk.signerRevoked'));
+      }
+      if (a === 'band') return bkRun(ed, async (say) => {
+        const frac = (x) => { const s = String(x || '').replace(/,/g, '').trim(); if (!s) return [0n, 0n]; try { return bkPriceFrac(s, bd, qd); } catch { bad('bk.badAmount'); } };
+        const [minNum, minDen] = frac(q('lo').value), [maxNum, maxDen] = frac(q('hi').value);
+        if (minDen && maxDen && minNum * maxDen > maxNum * minDen) bad('bk.badBand');
+        say(t('bk.stConfirm'));
+        await waitOk(await sendContractTx({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'setBand', args: [b.book, minNum, minDen, maxNum, maxDen], account, gas: 200000n }));
+      }, t('bk.bandSaved'));
+      if (a === 'limit' || a === 'nolimit') return bkRun(ed, async (say) => {
+        let lb = 0n, lq = 0n, win = 0;
+        if (a === 'limit') {
+          lb = num('lb', bd); lq = num('lq', qd);
+          const hours = Number(q('lw').value);
+          if (!(hours > 0)) bad('bk.badWindow');
+          win = Math.round(hours * 3600);
+          if (win < 60 || win > 30 * 86400) bad('bk.badWindow');
+        }
+        say(t('bk.stConfirm'));
+        await waitOk(await sendContractTx({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'setLimit', args: [b.book, lb, lq, win], account, gas: 200000n }));
+      }, t(a === 'limit' ? 'bk.limitSaved' : 'bk.limitCleared'));
+      if (a === 'void') return bkTx(ed, t('bk.stConfirm'), [{ address: CONFIG.settler, abi: guardBookAbi, functionName: 'voidBook', args: [account, b.book], gas: 120000n }], t('bk.voided'));
+    };
+  }
+}
+
+async function bkFreeze(on) {
+  if (on && !window.confirm(t('bk.freezeAsk'))) return;
+  await bkTx($('bkDanger'), t('bk.stConfirm'), [{ address: CONFIG.settler, abi: guardBookAbi, functionName: 'freeze', args: [on], gas: 120000n }], t(on ? 'bk.frozenDone' : 'bk.unfrozenDone'));
+}
+
+function bkOpenNew(preset) {
+  const box = $('bkNew');
+  const opts = allPairs.filter((p) => p.approved !== false && !p.paused);
+  const sel = preset ? String(preset) : (opts[0] ? String(opts[0].pairId) : '');
+  const pname = (p) => `${isWbnb(p.base) ? 'BNB' : (p.baseSymbol || '?')}/${p.quoteSymbol || 'USDT'}`;
+  box.innerHTML = `<div class="pc-card bk-new">
+      <div class="bk-new-head"><h3>${esc(t('bk.newTitle'))}</h3><button class="pc-textbtn" data-n="close">${esc(t('pc.cancel'))}</button></div>
+      <label class="pc-label" for="bkNewPair">${esc(t('bk.pair'))}</label>
+      <select id="bkNewPair">${opts.map((p) => `<option value="${esc(p.pairId)}"${String(p.pairId) === sel ? ' selected' : ''}>${esc(pname(p))} · #${esc(p.pairId)}</option>`).join('')}</select>
+      <div class="pc-label">${esc(t('bk.secWho'))}</div>
+      <div class="pc-seg" id="bkNewWho"><button type="button" data-v="platform" class="on">${esc(t('bk.who.platform'))}</button><button type="button" data-v="bot">${esc(t('bk.who.bot'))}</button><button type="button" data-v="self">${esc(t('bk.who.self'))}</button></div>
+      <div id="bkNewBotBox" hidden>
+        <div class="bk-add-signer">
+          <input id="bkNewSa" placeholder="${esc(t('bk.signerPh'))}" spellcheck="false">
+          <div class="pc-input-unit"><input id="bkNewSd" inputmode="numeric" value="90"><span>${esc(t('bk.days'))}</span></div>
+        </div>
+        <p class="pc-help">${esc(t('bk.botNewHint'))}</p>
+        <div class="pc-label">${esc(t('bk.band'))}</div>
+        <div class="pc-grid2">
+          <div class="pc-input-unit"><input id="bkNewLo" inputmode="decimal"><span>${esc(t('bk.low'))}</span></div>
+          <div class="pc-input-unit"><input id="bkNewHi" inputmode="decimal"><span>${esc(t('bk.high'))}</span></div>
+        </div>
+        <p class="pc-help"><b id="bkNewCur"></b></p>
+        <p class="pc-help">${esc(t('bk.bandNewHint'))}</p>
+      </div>
+      <div class="pc-label">${esc(t('bk.funding'))}</div>
+      <div class="pc-seg" id="bkNewFund"><button type="button" data-v="wallet" class="on">${esc(t('bk.fundWallet'))}</button><button type="button" data-v="deposit">${esc(t('bk.fundDeposit'))}</button></div>
+      <p class="pc-help" id="bkNewFundTip"></p>
+      <div class="pc-label">${esc(t('bk.amount'))}</div>
+      <div class="pc-grid2">
+        <div class="pc-input-unit"><input id="bkNewB" inputmode="decimal" placeholder="0"><span id="bkNewBSym">-</span></div>
+        <div class="pc-input-unit"><input id="bkNewQ" inputmode="decimal" placeholder="0"><span>USDT</span></div>
+      </div>
+      <p class="pc-help" id="bkNewBal"></p>
+      <p class="pc-help" id="bkNewWbnb" hidden>${esc(t('bk.wbnbNew'))}</p>
+      <div id="bkNewPriceBox">
+        <label class="pc-label" for="bkNewPrice">${esc(t('bk.openPrice'))}</label>
+        <div class="pc-input-unit"><input id="bkNewPrice" inputmode="decimal"><span>USDT</span></div>
+        <p class="pc-help">${esc(t('bk.openPriceHint'))}</p>
+      </div>
+      <div class="pc-actions"><button class="pool-cta" id="bkNewGo">${esc(t('bk.create'))}</button></div>
+      <p class="mmx-status" data-f="prog"></p>
+      <p class="pool-err" data-f="err"></p>
+    </div>`;
+  box.classList.remove('hide');
+  const st = { who: 'platform', fund: 'wallet' };
+  const pairOf = () => allPairs.find((p) => String(p.pairId) === $('bkNewPair').value);
+  const refresh = async () => {
+    for (const x of $('bkNewWho').querySelectorAll('button')) x.classList.toggle('on', x.dataset.v === st.who);
+    for (const x of $('bkNewFund').querySelectorAll('button')) x.classList.toggle('on', x.dataset.v === st.fund);
+    $('bkNewFundTip').textContent = t(st.fund === 'wallet' ? 'bk.fundWalletTip' : 'bk.fundDepositTip');
+    $('bkNewPriceBox').hidden = st.who !== 'platform';
+    $('bkNewBotBox').hidden = st.who !== 'bot';
+    if (st.who === 'bot' && !$('bkNewLo').value && !$('bkNewHi').value) {
+      const fillBand = (px) => { if (px > 0 && !$('bkNewLo').value && !$('bkNewHi').value) { $('bkNewLo').value = poolPriceStr(px / 10); $('bkNewHi').value = poolPriceStr(px * 10); } };
+      const pp = pairOf();
+      if (pp && Number(pp.lastPrice) > 0) fillBand(Number(pp.lastPrice));
+      else if (pp) fetch(api(`/ref-price?token=${pp.base}`)).then((r) => r.json()).then((j) => { if (j && j.price > 0) fillBand(Number(j.price)); }).catch(() => {});
+    }
+    if (st.who === 'bot') {
+      const pp = pairOf(), cur = $('bkNewCur'), qn = (pp && pp.quoteSymbol) || 'USDT';
+      const show = (px) => { cur.textContent = px > 0 ? t('bk.curPrice').replace('{p}', poolPriceStr(px)).replace('{q}', qn) : t('bk.curPriceNone'); };
+      if (pp && Number(pp.lastPrice) > 0) show(Number(pp.lastPrice));
+      else if (pp) { show(0); fetch(api(`/ref-price?token=${pp.base}`)).then((r) => r.json()).then((j) => { if (j && j.price > 0) show(Number(j.price)); }).catch(() => {}); }
+    }
+    const p = pairOf(); if (!p) return;
+    $('bkNewBSym').textContent = isWbnb(p.base) ? 'BNB' : (p.baseSymbol || '?');
+    $('bkNewWbnb').hidden = !isWbnb(p.base);
+    if (st.who === 'platform' && !$('bkNewPrice').value) {
+      if (Number(p.lastPrice) > 0) $('bkNewPrice').value = poolPriceStr(Number(p.lastPrice));
+      else fetch(api(`/ref-price?token=${p.base}`)).then((r) => r.json()).then((j) => { if (j && j.price > 0 && !$('bkNewPrice').value) $('bkNewPrice').value = poolPriceStr(Number(j.price)); }).catch(() => {});
+    }
+    try {
+      const [bb, bq] = await Promise.all([
+        pub.readContract({ address: p.base, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
+        pub.readContract({ address: p.quote, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
+      ]);
+      $('bkNewBal').textContent = t('bk.walletHas').replace('{b}', fmt(Number(formatUnits(await withSpare(p.base, bb), Number(p.baseDecimals ?? 18))), 4)).replace('{sym}', $('bkNewBSym').textContent).replace('{q}', fmt(Number(formatUnits(bq, Number(p.quoteDecimals ?? 18))), 2));
+    } catch { $('bkNewBal').textContent = ''; }
+  };
+  for (const x of $('bkNewWho').querySelectorAll('button')) x.onclick = () => { st.who = x.dataset.v; refresh(); };
+  for (const x of $('bkNewFund').querySelectorAll('button')) x.onclick = () => { st.fund = x.dataset.v; refresh(); };
+  $('bkNewPair').onchange = () => { $('bkNewPrice').value = ''; refresh(); };
+  box.querySelector('[data-n="close"]').onclick = () => { box.classList.add('hide'); box.innerHTML = ''; };
+  $('bkNewGo').onclick = () => bkCreate(box, st, pairOf());
+  refresh();
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function bkGuardCalls(book, b, refPrice, bandOverride) {
+  const calls = [];
+  if (!b.limitSet) {
+
+    const half = (x) => BigInt(x || 0) / 2n;
+    let lb = half(b.invBase), lq = half(b.invQuote);
+    const ref = Number(refPrice) > 0 ? bkPriceFrac(poolPriceStr(Number(refPrice)), b.bd, b.qd) : null;
+    if (ref && ref[0] > 0n && ref[1] > 0n) {
+      if (lb === 0n && lq > 0n) lb = (lq * ref[1]) / ref[0];
+      if (lq === 0n && lb > 0n) lq = (lb * ref[0]) / ref[1];
+    }
+    if (lb > 0n && lq > 0n) calls.push(encodeFunctionData({ abi: guardBookAbi, functionName: 'setLimit', args: [book, lb, lq, 3600] }));
+  }
+  if (!b.bandSet && (bandOverride || Number(refPrice) > 0)) {
+    const raw = (p) => bkPriceFrac(poolPriceStr(p), b.bd, b.qd);
+    const [ln, ld] = bandOverride ? raw(bandOverride.lo) : raw(Number(refPrice) / 10), [hn, hd] = bandOverride ? raw(bandOverride.hi) : raw(Number(refPrice) * 10);
+    if (ln > 0n) calls.push(encodeFunctionData({ abi: guardBookAbi, functionName: 'setBand', args: [book, ln, ld, hn, hd] }));
+  }
+  return calls;
+}
+const bkRefPrice = (b) => {
+  if (b.hosted?.mid > 0) return Number(b.hosted.mid);
+  const p = allPairs.find((x) => String(x.pairId) === String(b.pairId));
+  return p && Number(p.lastPrice) > 0 ? Number(p.lastPrice) : 0;
+};
+
+const BOOK_CREATED_TOPIC = '0x0cc6a34e140f5d44e92af8b24d8e51c0e4ede08a67fe7dcb7ceb9bd698d8450f';
+function bkCreatedId(rc) {
+  try {
+    for (const lg of rc?.logs || []) {
+      if (String(lg.address).toLowerCase() !== String(CONFIG.settler).toLowerCase()) continue;
+      const tp = lg.topics || [];
+      if (String(tp[0]).toLowerCase() !== BOOK_CREATED_TOPIC || tp.length < 3) continue;
+      if (('0x' + String(tp[1]).slice(-40)).toLowerCase() !== account.toLowerCase()) continue;
+      return Number(BigInt(tp[2]));
+    }
+  } catch {}
+  return null;
+}
+
+function bkGuardWarn(b) {
+  const out = [];
+  if (!b.limit?.ceilSet && !(BigInt(b.invBase || 0) > 0n) && !(BigInt(b.invQuote || 0) > 0n)) out.push(t('bk.guardNoFunds'));
+  if (!b.band?.set && !(bkRefPrice(b) > 0)) out.push(t('bk.guardNoRef'));
+  return out.map((x) => `<p class="bk-warn">${esc(x)}</p>`).join('');
+}
+const bkGuardState = (b) => ({ limitSet: !!b.limit?.ceilSet, bandSet: !!b.band?.set, invBase: b.invBase, invQuote: b.invQuote, bd: b.baseDecimals, qd: b.quoteDecimals });
+
+async function bkCreate(box, st, p) {
+  const prog = box.querySelector('[data-f="prog"]'), err = box.querySelector('[data-f="err"]');
+  err.textContent = '';
+  const fail = (k) => { err.textContent = t(k); };
+  if (!account || !wallet) return fail('pool.needWallet');
+  if (!p) return fail('bk.needPair');
+  const bd = Number(p.baseDecimals ?? 18), qd = Number(p.quoteDecimals ?? 18);
+  let nb, nq;
+  try { nb = bkRaw($('bkNewB').value, bd); nq = bkRaw($('bkNewQ').value, qd); } catch { return fail('bk.badAmount'); }
+  if (nb === 0n && nq === 0n) return fail('bk.needAmount');
+  const price = String($('bkNewPrice').value || '').replace(/,/g, '').trim();
+  if (st.who === 'platform' && !(Number(price) > 0)) return fail('pc.needFixed');
+  if (st.who === 'platform' && !CONFIG.mmHost) return fail('pc.hostDown');
+  let botAddr = '', botDays = 0, botBand = null;
+  if (st.who === 'bot') {
+    botAddr = String($('bkNewSa').value || '').trim();
+    botDays = Math.floor(Number($('bkNewSd').value || 0));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(botAddr)) return fail('bk.badSigner');
+    if (botAddr.toLowerCase() === account.toLowerCase()) return fail('bk.signerSelf');
+    if (!(botDays >= 1 && botDays <= 3650)) return fail('bk.badDays');
+    const lo = Number(String($('bkNewLo').value || '').replace(/,/g, '')), hi = Number(String($('bkNewHi').value || '').replace(/,/g, ''));
+    if (!(lo > 0 && hi > 0)) return fail('bk.needBand');
+    if (lo >= hi) return fail('bk.badBand');
+    botBand = { lo, hi };
+  }
+  const sym = isWbnb(p.base) ? 'BNB' : (p.baseSymbol || '?');
+  await bkRun(box, async (say) => {
+    const id = Number(await pub.readContract({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'bookCount', args: [account] })) + 1;
+    const wallet1 = st.fund === 'wallet';
+    if (wallet1) {
+      const allocB = await pub.readContract({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'allocated', args: [account, p.base] });
+      const allocQ = await pub.readContract({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'allocated', args: [account, p.quote] });
+      if (nb > 0n) await bkEnsureAllowance(p.base, allocB + nb, say, sym);
+      if (nq > 0n) await bkEnsureAllowance(p.quote, allocQ + nq, say, 'USDT');
+    }
+    const calls = [encodeFunctionData({ abi: guardBookAbi, functionName: 'createBook', args: [BigInt(p.pairId), wallet1 ? 1 : 0] })];
+    if (wallet1) calls.push(encodeFunctionData({ abi: guardBookAbi, functionName: 'setWalletInventory', args: [id, nb, nq] }));
+    if (st.who === 'platform') {
+      calls.push(encodeFunctionData({ abi: guardBookAbi, functionName: 'setBookOperator', args: [id, CONFIG.mmHost, MAX_U64] }));
+
+      const refP = Number(price) > 0 ? Number(price) : (Number(p.lastPrice) || 0);
+      calls.push(...bkGuardCalls(id, { limitSet: false, bandSet: false, invBase: nb, invQuote: nq, bd, qd }, refP));
+    }
+    if (st.who === 'bot') {
+      await ensureChainClock();
+      calls.push(encodeFunctionData({ abi: guardBookAbi, functionName: 'setBookSigner', args: [id, botAddr, BigInt(Math.floor(chainNow()) + botDays * 86400)] }));
+      calls.push(...bkGuardCalls(id, { limitSet: false, bandSet: false, invBase: nb, invQuote: nq, bd, qd }, 0, botBand));
+    }
+    say(t('bk.stCreate'));
+    const rc = await waitOk(await sendContractTx({ address: CONFIG.settler, abi: guardBookAbi, functionName: 'multicall', args: [calls], account }));
+
+    const made = bkCreatedId(rc);
+    if (made !== null && made !== id) throw Object.assign(new Error('book-id'), { userMsg: t('bk.idRace') });
+    if (!wallet1) {
+      if (nb > 0n) await bkEnsureAllowance(p.base, nb, say, sym, await mmAllocated(p.base));
+      if (nq > 0n) await bkEnsureAllowance(p.quote, nq, say, 'USDT', await mmAllocated(p.quote));
+      say(t('bk.stDeposit'));
+      await waitOk(await sendContractTx({ address: CONFIG.exchange, abi: exBookAbi, functionName: 'depositToBook', args: [id, nb, nq], account }));
+    }
+    if (st.who === 'platform') await bkPostHost(id, 'auto', {}, 'curve', '', price, true, say);
+    _bkOpen.add(String(id));
+    box.classList.add('hide'); box.innerHTML = '';
+  }, t('bk.created'));
 }
 
 async function poolOpenMyTokens() {
@@ -6311,6 +7347,7 @@ function mmcRevokeAll() { return mmcSend(mmcBuildCalls(true), 'mmc.revokeDone');
 
 let _mmcBound = false;
 async function initMMWizard() {
+  if (!$('mmcPair')) return;
   if (!_mmcBound) {
     _mmcBound = true;
     for (const id of ['mmcMaker', 'mmcSigner', 'mmcBase', 'mmcQuote', 'mmcLo', 'mmcHi', 'mmcDays']) $(id)?.addEventListener('input', () => { $('mmcStatus').hidden = true; mmcRender(); });
@@ -6604,6 +7641,8 @@ function bind() {
     b.onclick = () => {
       chartMode = b.dataset.cmode;
       for (const x of document.querySelectorAll('#chTabs button')) x.classList.toggle('on', x === b);
+      if ($('chTf')) $('chTf').style.display = chartMode === 'live' ? 'none' : '';
+      if ($('lvTf')) $('lvTf').style.display = chartMode === 'live' ? '' : 'none';
       refreshLwChart();
     };
   }
@@ -6640,6 +7679,15 @@ function bind() {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#tradePairPicker') && !e.target.closest('#tradePairBtn')) closeTradePicker();
   });
+
+  for (const b of document.querySelectorAll('#lvTf button')) {
+    b.onclick = () => {
+      liveWin = Number(b.dataset.lw) || 86400;
+      for (const x of document.querySelectorAll('#lvTf button')) x.classList.toggle('on', x === b);
+      drawChart();
+      refreshLiveHist(true);
+    };
+  }
 
   for (const b of document.querySelectorAll('#chTf button')) {
     b.onclick = () => {
@@ -6750,12 +7798,26 @@ function bind() {
       if (lastBal.pairId !== curPair.pairId) return;
       if (side === 'buy') {
 
-        const bal = lastBal.quote;
-        const px = effPrice();
-        const feeBps = isTakerOrder(px) ? (curPair?.takerFeeBps ?? 0) : (curPair?.makerFeeBps ?? 0);
+        const bal = lastBal.quote * p * (1 - 1e-6);
         const buyTax = curPair?.buyTaxBps ?? 0;
-        const costPerBase = px * (1 + (feeBps + buyTax) / 10000);
-        if (costPerBase > 0) $('qty').value = floorFix((bal * p) / costPerBase, Math.min(8, decimalsBase));
+        let q = 0;
+        if (orderType === 'market') {
+
+          const k = 1 + ((curPair?.takerFeeBps ?? 0) + buyTax) / 10000;
+          let left = bal;
+          for (const l of book?.asks || []) {
+            const per = Number(l.price) * k;
+            if (!(per > 0) || left <= 0) break;
+            const take = Math.min(Number(l.qty) || 0, left / per);
+            q += take; left -= take * per;
+          }
+        } else {
+
+          const fee = Math.max(curPair?.takerFeeBps ?? 0, curPair?.makerFeeBps ?? 0);
+          const per = effPrice() * (1 + (fee + buyTax) / 10000);
+          if (per > 0) q = bal / per;
+        }
+        if (q > 0) $('qty').value = floorFix(q, Math.min(8, decimalsBase));
       } else {
 
         const bal = lastBal.base;
@@ -7052,14 +8114,21 @@ async function boot() {
 
   let lastRefreshAt = 0, liveOk = false, liveWs = null, liveRetry = 0, lastLiveMsg = 0, liveDebounce = null;
 
-  let acctAt = 0, acctTimer = null;
+  let acctAt = 0, acctTimer = null, lastOrdSig = null, lastBalAt = 0, lastBalAcct = '';
+  const ordSig = () => (myOrders || []).map((o) => `${o.id}:${o.status}:${o.remainingBaseQty}`).join('|');
   const refreshAccountData = () => {
     if (!account || !['trade', 'token', 'account'].includes(view)) return;
     const wait = 2000 - (Date.now() - acctAt);
     if (wait > 0) { if (!acctTimer) acctTimer = setTimeout(() => { acctTimer = null; refreshAccountData(); }, wait); return; }
     acctAt = Date.now();
-    refreshOrders().then(() => { if (view === 'account') renderAcctOrders(); }).catch(() => {});
-    refreshBalances().catch(() => {});
+    refreshOrders().then(() => {
+      if (view === 'account') renderAcctOrders();
+      const sg = ordSig();
+      if (sg !== lastOrdSig || lastBalAcct !== account || Date.now() - lastBalAt > 60_000) {
+        lastOrdSig = sg; lastBalAcct = account; lastBalAt = Date.now();
+        refreshBalances().catch(() => {});
+      }
+    }).catch(() => {});
   };
   const refreshView = () => {
     lastRefreshAt = Date.now();
