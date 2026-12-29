@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>SORDEX 白皮书</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>:root{
+  --bg:#07090d; --surface:#10141b; --surface2:#171c25; --surface3:#1c222d;
+  --fg:#e9edf3; --muted:#8a93a3; --hair:#222a36;
+  --accent:#0cc595; --accent-2:#2fe3b8; --accent-soft:rgba(12,197,149,.13);
+  --purple:#934afb; --purple-soft:rgba(147,74,251,.14);
+  --grad:linear-gradient(135deg,#0cc595 0%,#934afb 100%);
+  --warn:#d9a62b;
+  --mono:"Roboto Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.7;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+
+.top{display:flex;align-items:center;gap:16px;padding:0 20px;height:54px;border-bottom:1px solid var(--hair);background:rgba(16,20,27,.9);backdrop-filter:blur(8px);position:sticky;top:0;z-index:10}
+.brand{font-weight:700;letter-spacing:.06em;font-size:16px;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand a{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.top .sub{color:var(--muted);font-size:13px;letter-spacing:.01em}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.lang{display:flex;border:1px solid var(--hair);border-radius:7px;overflow:hidden}
+.lang button{border:none;background:transparent;color:var(--muted);font-size:12px;padding:5px 11px;cursor:pointer;font-family:inherit}
+.lang button.on{background:var(--surface2);color:var(--fg)}
+.back{color:var(--muted);font-size:13px}
+
+.wrap{display:grid;grid-template-columns:238px 1fr;max-width:1140px;margin:0 auto}
+.toc{position:sticky;top:54px;align-self:start;height:calc(100vh - 54px);overflow-y:auto;padding:20px 12px 48px;border-right:1px solid var(--hair)}
+.toc a{display:block;color:var(--muted);padding:5px 10px;border-radius:6px;font-size:12.5px;line-height:1.4}
+.toc a:hover{color:var(--fg);text-decoration:none;background:var(--surface2)}
+.toc .grp{color:var(--fg);font-weight:600;margin:16px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;padding:0 10px}
+.toc .grp:first-child{margin-top:0}
+.main{padding:30px 36px 90px;min-width:0}
+h1{font-size:28px;margin:0 0 6px;letter-spacing:-.01em}
+h1 .g{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+h2{font-size:19px;margin:42px 0 12px;padding-top:16px;border-top:1px solid var(--hair);letter-spacing:-.01em}
+h3{font-size:14.5px;margin:22px 0 8px;color:var(--fg);font-weight:600}
+p{margin:9px 0;max-width:74ch}
+.lead{color:var(--muted);max-width:76ch;font-size:14.5px}
+ul,ol{margin:9px 0;padding-left:20px;max-width:74ch}
+li{margin:5px 0}
+.note{background:var(--surface);border:1px solid var(--hair);border-left:2px solid var(--accent);border-radius:8px;padding:11px 14px;margin:14px 0;max-width:74ch;font-size:13px;color:var(--fg)}
+.note.warn{border-left-color:var(--warn)}
+.note.purple{border-left-color:var(--purple)}
+
+.hero{background:linear-gradient(160deg,rgba(12,197,149,.09),rgba(147,74,251,.07));border:1px solid var(--hair);border-radius:12px;padding:20px 22px;margin:0 0 22px}
+.hero .tag{display:inline-block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent-2);margin-bottom:6px}
+.hero p{margin:6px 0 0;color:var(--muted)}
+.pill{display:inline-block;font-size:11.5px;color:var(--muted);border:1px solid var(--hair);border-radius:999px;padding:2px 9px;margin:6px 6px 0 0}
+
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.card{background:var(--surface);border:1px solid var(--hair);border-radius:9px;padding:12px 14px;min-width:0}
+.card b{display:block;font-size:13.5px;margin-bottom:3px}
+.card span{color:var(--muted);font-size:12.5px;line-height:1.55;display:block}
+
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:13px;display:block;overflow-x:auto}
+th,td{text-align:left;padding:8px 11px;border-bottom:1px solid var(--hair);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+td{font-size:13px}
+td:first-child{white-space:nowrap;color:var(--fg);font-weight:500}
+td.d{color:var(--muted)}
+code.inl{background:var(--surface2);border:1px solid var(--hair);border-radius:4px;padding:1px 5px;font-size:12px;font-family:var(--mono);color:var(--fg)}
+
+.steps{counter-reset:st;margin:12px 0;padding:0;list-style:none;max-width:74ch}
+.steps li{counter-increment:st;position:relative;padding:0 0 0 32px;margin:9px 0}
+.steps li::before{content:counter(st);position:absolute;left:0;top:1px;width:21px;height:21px;border-radius:50%;background:var(--accent-soft);color:var(--accent-2);font-size:11.5px;font-weight:600;text-align:center;line-height:21px}
+
+.foot{color:var(--muted);font-size:12px;border-top:1px solid var(--hair);margin-top:48px;padding-top:16px}
+[data-lang="en"]{display:none}
+body.en [data-lang="en"]{display:revert}
+body.en [data-lang="zh"]{display:none}
+@media(max-width:860px){
+  .wrap{grid-template-columns:1fr}
+  .toc{display:none}
+  .main{padding:22px 16px 60px}
+  .grid{grid-template-columns:1fr}
+  h1{font-size:23px}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><a href="/">SORDEX</a> <span class="sub"><span data-lang="zh">白皮书</span><span data-lang="en">Whitepaper</span></span></div>
+  <div class="top-right">
+    <a class="back" href="/"><span data-lang="zh">返回应用</span><span data-lang="en">Back to app</span></a>
+    <div class="lang" id="lang"><button data-lang-btn="zh" class="on">中</button><button data-lang-btn="en">EN</button></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <nav class="toc" id="toc">
+    <div data-lang="zh">
+      <div class="grp">总览</div>
+      <a href="#overview">概览</a><a href="#architecture">平台架构</a>
+      <div class="grp">交易</div>
+      <a href="#spot">现货交易</a><a href="#limit">主流币限价单与兑换</a>
+      <div class="grp">发行与增长</div>
+      <a href="#ieo">IEO 发射台</a><a href="#studio">发币工坊</a><a href="#staking">质押分红</a><a href="#mining">交易挖矿</a>
+      <div class="grp">做市与流动性</div>
+      <a href="#market-making">做市与做市金库</a>
+      <div class="grp">社区与开放接口</div>
+      <a href="#referral">返佣与活动</a><a href="#api">开放 API</a>
+      <div class="grp">安全</div>
+      <a href="#security">安全与治理</a><a href="#risks">风险提示</a>
+    </div>
+    <div data-lang="en">
+      <div class="grp">Overview</div>
+      <a href="#overview">Overview</a><a href="#architecture">Architecture</a>
+      <div class="grp">Trading</div>
+      <a href="#spot">Spot trading</a><a href="#limit">Limit orders &amp; swaps for major tokens</a>
+      <div class="grp">Issuance &amp; growth</div>
+      <a href="#ieo">IEO launchpad</a><a href="#studio">Token Studio</a><a href="#staking">Staking dividends</a><a href="#mining">Trading mining</a>
+      <div class="grp">Market making &amp; liquidity</div>
+      <a href="#market-making">Market making &amp; treasury</a>
+      <div class="grp">Community &amp; open interfaces</div>
+      <a href="#referral">Referrals &amp; campaigns</a><a href="#api">Public API</a>
+      <div class="grp">Security</div>
+      <a href="#security">Security &amp; governance</a><a href="#risks">Risks</a>
+    </div>
+  </nav>
+
+  <main class="main" id="main">
+
+    <div data-lang="zh">
+      <div class="hero">
+        <span class="tag">SorDex Whitepaper</span>
+        <h1>非托管<span class="g">现货订单簿</span>交易所</h1>
+        <p>一条围绕用户钱包运行的链上市场：现货交易、主流币限价单、IEO 发行、发币工坊、质押分红、交易挖矿、做市金库与开放 API，全部建立在 BNB Smart Chain 主网。</p>
+        <div><span class="pill">非托管</span><span class="pill">链上结算</span><span class="pill">计价币 USDT</span><span class="pill">BSC 主网</span></div>
+      </div>
+
+      <section id="overview">
+        <h2>一、概览</h2>
+        <p>SorDex 是部署在 BNB Smart Chain（BSC）上的非托管现货订单簿 DEX。平台没有充值、提现和内部账本余额：资产始终在用户自己的钱包里，挂单时锁定在链上订单簿合约中，每笔成交原子结算回双方钱包。</p>
+        <p>与只依赖自动做市的 DEX 不同，SorDex 把限价单、做市报价和项目方流动性放在同一套链上订单簿里。用户可以在接近中心化交易所的盘口体验下保持资产自托管；项目方可以在同一个市场里完成发币、发行、质押、交易挖矿和做市；开发者可以通过开放 API 生成任何一笔操作，用任意钱包或 Safe 多签签名执行。</p>
+        <div class="grid">
+          <div class="card"><b>用户自托管</b><span>没有充值地址，没有平台余额。所有操作由用户钱包签名并自付 gas，平台无法动用用户资金。</span></div>
+          <div class="card"><b>链上订单簿</b><span>锁仓限价单与签名做市报价共用同一盘口，撮合结果逐笔上链、原子结算。</span></div>
+          <div class="card"><b>完整的项目方工具</b><span>发币工坊、IEO、质押分红、交易挖矿、做市金库与开放 API，覆盖项目从发行到流动性运营的全流程。</span></div>
+          <div class="card"><b>透明的规则</b><span>费率、税率、参数边界、资金流向与治理权限都在合约中写死或受时间锁约束，并公开源码。</span></div>
+        </div>
+      </section>
+
+      <section id="architecture">
+        <h2>二、平台架构</h2>
+        <h3>核心交易合约</h3>
+        <table>
+          <tr><th>合约</th><th>职责</th></tr>
+          <tr><td>SorDexExchange</td><td class="d">唯一持有锁仓订单资金、唯一负责撮合与结算的合约；代币授权只给它。挂单、吃单、改价、撤单与批量撮合都在这里完成。</td></tr>
+          <tr><td>QuoteGuard</td><td class="d">签名报价的验证与风控：做市行、下单钥匙、价格范围、速率限额、托管授权与报价作废。不持有资金。</td></tr>
+          <tr><td>ListingRegistry</td><td class="d">交易对登记、费率、项目税、最小下单量与开盘时间。</td></tr>
+          <tr><td>FeeVault</td><td class="d">平台手续费计提与分账。认证做市商的挂单费按规则返还。</td></tr>
+          <tr><td>ReferralRegistry</td><td class="d">链上两级邀请关系，绑定后不可更改。</td></tr>
+          <tr><td>MarketMakerRegistry</td><td class="d">认证做市商名单与运营员管理。</td></tr>
+        </table>
+        <h3>流动性与结算</h3>
+        <ul>
+          <li><b>锁仓订单</b>：用户在链上挂限价单，资金锁进 SorDexExchange，成交或撤单后回到钱包。</li>
+          <li><b>签名报价</b>：做市方在链下签名报价，资金留在自己的钱包授权额度或做市行金库中，成交时才划转。平台托管做市与自主做市共用同一套规则。</li>
+          <li><b>撮合结算</b>：后端把锁仓单与签名报价合并成一本盘口并计算交叉配对，撮合程序提交批量撮合交易，合约逐对校验价格、数量、签名与限额后原子交割。</li>
+          <li><b>主流币限价单</b>：针对 63 个主流币对单独部署一套链上限价单与兑换合约，流动性来自 PancakeSwap V2/V3，由独立结算层保证链上最小到手。</li>
+        </ul>
+        <p>后端只负责索引链上事件、维护报价池、生成待签交易和展示数据。它不托管资产，也不能替用户签名。浏览器生成交易，用户钱包确认，链上执行。</p>
+      </section>
+
+      <section id="spot">
+        <h2>三、现货交易</h2>
+        <p>现货市场统一以 BSC 上的 USDT 计价。每个交易对有链上设定的最小价格变动（tick）、最小下单量与最小名义金额。</p>
+        <h3>下单方式</h3>
+        <ul>
+          <li><b>限价单</b>：指定价格和数量。挂单资金立即锁进合约；未成交部分可随时撤单或改价取回。</li>
+          <li><b>市价单</b>：按当前盘口立即成交，受最小到手数量保护。</li>
+          <li><b>快捷交易</b>：不经过订单簿，按链上报价直接兑换，可设置滑点与最小到手。</li>
+          <li><b>原生 BNB</b>：支持直接用 BNB 买入或卖出后收到 BNB，无需手动包装。</li>
+        </ul>
+        <h3>费用</h3>
+        <p>默认协议费为挂单 0.10%、吃单 0.30%，不同交易对可由治理调整，吃单费硬上限为 0.50%。项目方可在上链规则允许的范围内设置交易税，成交时按买卖方向以计价币收取，并在下单前向用户展示。手续费进入 FeeVault 分账，不触碰用户本金。</p>
+        <h3>保护机制</h3>
+        <ul>
+          <li>自成交保护：同一地址的买卖单不会互相成交。</li>
+          <li>签名报价受价格范围、时间窗口流出限额、最小数量和有效期约束。</li>
+          <li>支持税币（转账扣税的代币），税以链上实测与项目声明的合计数为准。</li>
+          <li>账户页展示钱包余额、当前委托、成交记录与盈亏。</li>
+        </ul>
+      </section>
+
+      <section id="limit">
+        <h2>四、主流币限价单与兑换</h2>
+        <p>针对 BTC、ETH、BNB、SOL 等 63 个主流币对，SorDex 提供一套完全链上执行的限价单和聚合兑换合约。它们与主站订单簿共享同样的钱包体验，但流动性直接对接 PancakeSwap V2/V3。</p>
+        <h3>两种订单模式</h3>
+        <table>
+          <tr><th>模式</th><th>资金位置</th><th>说明</th></tr>
+          <tr><td>托管单</td><td class="d">锁入 EscrowOrderBook</td><td class="d">下单时资产转入订单簿合约；成交、撤单或到期后取回。</td></tr>
+          <tr><td>签名单</td><td class="d">留在钱包，只授权给 Settlement</td><td class="d">用 EIP-712 签名登记订单，不预先转走资产；成交时由结算合约扣款。支持合约钱包（ERC-1271）。</td></tr>
+        </table>
+        <h3>结算与路由</h3>
+        <ul>
+          <li><b>共享结算层</b>：Settlement 统一校验最小输出、余额差额与分账，任何订单都按链上条件执行，达到限价才成交。</li>
+          <li><b>适配器白名单</b>：只有登记在 AdapterRegistry 的适配器可用，目前包括 PancakeSwap V2 与 V3；适配器只接受固定调用构造，不接受任意 calldata。</li>
+          <li><b>聚合兑换</b>：SwapRouter 按链下选好的路径原子执行，支持 V2/V3 多跳、拆单多路和原生 BNB 进出，链上强制扣除费用后的最小到手数量。</li>
+          <li><b>执行者</b>：限价单可由任何地址或公开 keeper 触发执行；keeper 从执行盈余中获得分成，不需要托管用户资产，也不具备特殊权限。</li>
+        </ul>
+        <h3>费用</h3>
+        <p>协议费为成交额的 0.05%，另收固定成交费 0.02 USDT；两者在创建订单时快照，后续参数调整不影响已有订单。订单可设置有效期，过期后可取回资金。具体费率以合约当前配置和页面预览为准。</p>
+      </section>
+
+      <section id="ieo">
+        <h2>五、IEO 发射台</h2>
+        <p>IEO 是面向项目方的链上首发工具。项目方发行固定总量的代币，设置募集玩法、额度、解锁与税，募集结束后由 PoolManager 把流动性注入主站现货市场，代币直接进入 SorDex 交易。</p>
+        <h3>定价玩法</h3>
+        <table>
+          <tr><th>玩法</th><th>说明</th></tr>
+          <tr><td>同一价</td><td class="d">所有认购人按同一价格认购，可设置单地址上下限与总硬顶。</td></tr>
+          <tr><td>数量梯度价</td><td class="d">按已售数量分档，每一档设置价格与额度。</td></tr>
+          <tr><td>轮次梯度价</td><td class="d">按时间分轮，每轮单独设置价格、额度与起止时间。</td></tr>
+          <tr><td>荷兰拍</td><td class="d">价格从起始价随时间下降到保留价，所有人按最终结算价成交，多付部分退回。</td></tr>
+          <tr><td>统一清算价拍卖</td><td class="d">认购人报价格与数量，结束后按能够卖完全部份额的统一价格成交。</td></tr>
+          <tr><td>抽签</td><td class="d">固定价格申购，使用链上随机数抽取中签地址，未中签自动可退。</td></tr>
+          <tr><td>质押挖矿</td><td class="d">不募资，按质押量与质押时长分配代币，本金可退回。</td></tr>
+        </table>
+        <h3>发行要素</h3>
+        <ul>
+          <li><b>准入</b>：可配置完全开放、白名单、持币门槛、单地址上下限。</li>
+          <li><b>退款与撤回</b>：未达软顶可按规则退款；认购期内是否允许撤回由项目方配置。</li>
+          <li><b>解锁</b>：认购份额可设置上线立即解锁比例、cliff 与线性释放；团队份额可单独设置。</li>
+          <li><b>税与分红</b>：可选转账税；税金库可把分红桶指向质押分红活动或分红合约。</li>
+          <li><b>流动性</b>：上线份额与募集款按设定比例进入 PoolManager，用于在主站建立并托管做市行。</li>
+          <li><b>计价币</b>：主网使用真实 USDT。当前主网开启基础定价玩法，服务费按募集额收取 1%，失败退款的轮次不收费，具体以项目页展示为准。</li>
+        </ul>
+      </section>
+
+      <section id="studio">
+        <h2>六、发币工坊</h2>
+        <p>发币工坊（Token Studio）让项目方在几分钟内创建自己的代币，并把代币与平台各个增长模块连起来。工坊提供标准代币与带税代币两种实现，创建后无需迁移或重新部署。</p>
+        <ul>
+          <li><b>创建代币</b>：填写名称、符号、总量、精度与可选转账税。带税代币的税率受硬上限约束，平台分成固定转入 Safe 多签地址。</li>
+          <li><b>四个绑定桶</b>：工坊创建代币时可以预留 IEO、质押分红、交易挖矿、做市金库四类份额。每个桶只能由该代币的创建者触发绑定到平台对应工厂，防止他人冒用。</li>
+          <li><b>后续动作</b>：绑定后可直接发起 IEO、创建质押活动、创建交易挖矿活动、部署专属做市金库，所有入口都在项目方工作台里。</li>
+          <li><b>权限</b>：工坊管理员、平台收入地址与各绑定目标的管理员都指向平台 Safe 多签；工坊 keeper 只负责链上维护，不能提取用户或项目方资产。</li>
+        </ul>
+      </section>
+
+      <section id="staking">
+        <h2>七、质押分红</h2>
+        <p>质押分红让项目方用代币持有者质押来分发收益。每个代币同一时间只能有一个未结束的质押活动，活动由 StakingFactory 以克隆合约部署，规则公开可查。</p>
+        <ul>
+          <li><b>质押即生效</b>：质押后立即计入份额，不需要锁仓期即可开始累计收益。</li>
+          <li><b>每日结算</b>：每天 UTC 00:00 结算一次，当日预算为池子余额乘以释放比例（默认 20%，上限 50%），按结算时点在押份额比例分配；无人质押或池子不足则顺延累积。</li>
+          <li><b>预约提现</b>：本金提现需要先发起预约，锁定期默认 24 小时（上限 7 天）。锁定期内及到期未领取前仍计入质押并继续获得收益，到期后可领取，到期前可取消。</li>
+          <li><b>门槛与价格</b>：项目方可设置按代币数量或按美元价值的最低质押门槛，美元价格由 StakingOracle 从 PancakeSwap 储备折算；价格不可用时拒绝质押。</li>
+          <li><b>资金来源</b>：项目方可以向活动池充值；活动结束后可收回未分配部分，已入账奖励与用户本金不受影响。带税代币还可以把税金库的分红桶直接指向该活动。</li>
+          <li><b>参数修改</b>：规则参数变更需要项目方提案并经过 48 小时时间锁，平台管理员可在异常时撤销提案。</li>
+        </ul>
+      </section>
+
+      <section id="mining">
+        <h2>八、交易挖矿</h2>
+        <p>交易挖矿是项目方为自家代币交易对设置的交易激励。项目方把奖励代币存入独立的活动合约，平台按日统计有效成交并生成 Merkle 证明，用户凭证明链上领取，全程可核验。</p>
+        <h3>两种规则</h3>
+        <table>
+          <tr><th>规则</th><th>分配方式</th></tr>
+          <tr><td>成交额返币</td><td class="d">按买入腿与卖出腿的成交额比例返还代币，可设置单地址每日价值上限与全网每日价值上限。</td></tr>
+          <tr><td>每日固定奖池</td><td class="d">每天发放固定数量代币，按各地址当日有效成交额占比分配，可设置单地址每日上限。储备不足时按比例缩减。</td></tr>
+        </table>
+        <h3>流程与保障</h3>
+        <ol class="steps">
+          <li>项目方通过 MiningFactory 创建活动：绑定已审核的代币/USDT 交易对，选择规则并存入奖励代币。</li>
+          <li>每个 UTC 日结束后，平台结算程序按链上成交与参考价计算当日明细，生成 Merkle 根并提交上链。</li>
+          <li>挑战期内任何异常日期可由风控角色取消；无异议后确认，奖励按设定线性释放。</li>
+          <li>用户在前端查看应得数量，用 Merkle 证明领取到自己的钱包。</li>
+        </ol>
+        <ul>
+          <li>活动资金隔离：每个活动一个独立合约，只持有本活动代币，没有任何允许管理员或 keeper 转走已承诺代币的函数。</li>
+          <li>规则修改需要 48 小时时间锁，且只对修改后新提交的日期生效，不追溯已计算日期。</li>
+          <li>活动结束后，项目方可收回从未承诺给任何一天的余额。</li>
+        </ul>
+      </section>
+
+      <section id="market-making">
+        <h2>九、做市与做市金库</h2>
+        <p>流动性是订单簿的核心。SorDex 提供无许可上币、平台托管做市、自主做市和面向项目方的不可提现做市金库，让项目方按自己的方式提供盘口深度。</p>
+        <h3>上币与做市行</h3>
+        <ol class="steps">
+          <li>项目方在链上创建 USDT 交易对，设置 tick、最小下单量与开盘时间，并支付上币费。</li>
+          <li>把两种代币注入一个做市行。资金可以存在行金库里，也可以留在项目方钱包只授权撮合合约使用。</li>
+          <li>选择报价方：平台托管做市、项目方自己的机器人（下单钥匙），或登记的外部做市商。</li>
+          <li>设置价格范围与每个时间窗口的最大流出限额，作为报价的硬约束。</li>
+        </ol>
+        <h3>平台托管策略</h3>
+        <p>默认托管策略不照搬恒定乘积曲线，而是按订单簿原生方式工作：资金集中在中间价附近的有限价格带，档位与宽度随资金规模调整；实测波动升高时自动放宽价差，库存失衡时自动偏移报价把库存拉回；锚价变化采用限速跟随和双次确认，异常价格会先清场不报价。所有规则公开且对所有人一致。</p>
+        <h3>做市金库（StudioTreasury）</h3>
+        <ul>
+          <li><b>不可提现</b>：金库没有提取或转出函数，资金只能通过白名单模块流出，包括主站交易合约、主流币结算合约与 SwapRouter。</li>
+          <li><b>授权交易地址</b>：项目方可以给多个交易员或机器人地址授权，每个地址对应独立的链上交易子账户，避免同一金库地址互相自成交。</li>
+          <li><b>风控</b>：单笔与窗口累计限额按计价币估算；guardian 只能暂停，不能恢复，也不能转移资金；管理员变更采用两步确认与时间锁。</li>
+          <li><b>公开可查</b>：金库的全部成交、授权变更与参数修改都在链上留痕，前端提供交易与参数明细。</li>
+        </ul>
+        <p>认证做市商在 MarketMakerRegistry 登记后，挂单成交产生的挂单费按规则全额返还，返还可按周期领取。外部做市商通过 API Key 提交签名报价，Key 只能报价，不能提现或改变资金。</p>
+      </section>
+
+      <section id="referral">
+        <h2>十、返佣与活动</h2>
+        <h3>邀请返佣</h3>
+        <ul>
+          <li>用户通过邀请链接或邀请码，在钱包里签名一次即可绑定邀请人；绑定关系记录在链上 ReferralRegistry，之后不可更改。</li>
+          <li>系统维护一级与二级邀请关系。返佣只来自下级实际支付的吃单手续费，按平台公布的层级比例计算，每日结算一次；不触碰用户本金，也不承诺固定收益。</li>
+          <li>返佣比例、预算上限与发放周期由平台配置，历史明细可在邀请页面查看。</li>
+        </ul>
+        <h3>社区活动</h3>
+        <p>平台活动以配置化方式运行。符合条件的用户完成指定的社交任务（关注 X、加入 Telegram 群）和交易任务后，进入奖池分配。报名需要钱包签名，X 与 Telegram 账号在活动内唯一绑定，防止重复领取；分配按达标人数平均计算，人数过多或人均过低时按成交额取前若干名，单地址有上限。结算名单公开，发放后可在活动页查询。</p>
+      </section>
+
+      <section id="api">
+        <h2>十一、开放 API</h2>
+        <p>SorDex 的每一个操作都可以通过公开 API 生成待签名调用。API 不签名、不保管资金，只负责构造、模拟和返回交易。</p>
+        <ul>
+          <li><b>公开交易 API</b>：覆盖现货下单、撤单、上币、做市行配置、IEO 发行与认购、发币工坊、质押、交易挖矿、做市金库等操作。返回前先做链上模拟，失败会给出可读原因；支持普通调用、Safe 批量文件和 EIP-5792 调用包三种输出格式。</li>
+          <li><b>只读行情 API</b>：交易对列表、合并盘口、成交、K 线、订单、账户状态，以及面向聚合商的标准行情接口。</li>
+          <li><b>做市商 API</b>：资金地址签名即可领取 API Key，Key 绑定地址与 IP 白名单，只能提交报价，不能提现或转移资金。</li>
+          <li><b>自动交易 API</b>：为需要程序化下单的用户提供代理钱包授权，代理密钥通过 EIP-712 鉴权，没有提现权限。</li>
+        </ul>
+        <p>完整接口、合约函数、签名结构与错误码见 <a href="/api.html">API 文档</a>。</p>
+      </section>
+
+      <section id="security">
+        <h2>十二、安全与治理</h2>
+        <ul>
+          <li><b>非托管架构</b>：平台没有充值提现，不保存用户私钥。核心交易合约不可升级，也不存在能够转走用户锁仓资金的 owner 函数。</li>
+          <li><b>多签治理</b>：平台主站、IEO、发币工坊、质押、交易挖矿、做市金库与主流币限价单的管理员统一由同一个 Safe 多签（3/4）持有。</li>
+          <li><b>时间锁与硬上限</b>：资金相关参数变更经过 48 小时时间锁，地址变更经过 3 天，其他配置 1 小时；吃单费、项目税、税率、挖矿规则参数等都有写死在合约里的硬上限。</li>
+          <li><b>应急机制</b>：风控角色可以在紧急情况下暂停交易对或取消异常日期，但暂停不能改变资金归属，恢复需要治理流程。</li>
+          <li><b>公开可核验</b>：全部合约已在 BscScan 提交源码验证；关键合约经过多轮独立安全审核并修复；开源前端以 GPL-3.0 发布。</li>
+          <li><b>安全问题报告</b>：安全问题请通过仓库公布的安全渠道私下联系，不要提交公开 Issue。</li>
+        </ul>
+      </section>
+
+      <section id="risks">
+        <h2>十三、风险提示</h2>
+        <div class="note warn">本白皮书仅用于介绍平台机制，不构成投资建议、证券发行或收益承诺。</div>
+        <ul>
+          <li><b>合约风险</b>：智能合约仍可能存在未发现的缺陷；尽管经过安全审核与验证，用户应自行评估并从小额开始。</li>
+          <li><b>市场风险</b>：代币价格波动、盘口深度不足与滑点可能造成损失；限价单不保证一定成交。</li>
+          <li><b>项目风险</b>：IEO、发币工坊、质押与交易挖矿由项目方发起，项目方的经营、代币机制、转账税或冻结功能可能影响代币流动与价值；平台不为其背书。</li>
+          <li><b>奖励风险</b>：质押分红与交易挖矿来自项目方提供的预算，不是固定收益；预算耗尽或规则变更会影响后续发放。</li>
+          <li><b>操作风险</b>：用户需自行保管钱包私钥与签名授权，任何签名前应核对页面显示的合约、金额与权限。</li>
+          <li><b>合规风险</b>：不同司法辖区对数字资产的监管不同，用户应确保自身使用行为符合当地法律。</li>
+        </ul>
+      </section>
+
+      <div class="foot">SORDEX · 非托管现货订单簿 DEX · 本页介绍平台整体玩法，具体参数与合约地址以链上配置和 API 文档为准</div>
+    </div>
+
+    <div data-lang="en">
+      <div class="hero">
+        <span class="tag">SorDex Whitepaper</span>
+        <h1>Non-custodial <span class="g">spot order-book</span> exchange</h1>
+        <p>An on-chain market built around the user's own wallet: spot trading, limit orders for major tokens, IEO launches, Token Studio, staking dividends, trading mining, market-making treasury and an open API, all on BNB Smart Chain mainnet.</p>
+        <div><span class="pill">Non-custodial</span><span class="pill">On-chain settlement</span><span class="pill">USDT quote asset</span><span class="pill">BSC mainnet</span></div>
+      </div>
+
+      <section id="overview">
+        <h2>1. Overview</h2>
+        <p>SorDex is a non-custodial spot order-book DEX deployed on BNB Smart Chain (BSC). There are no deposits, withdrawals or internal balances. Assets stay in the user's wallet; a resting order locks them in the on-chain order-book contract, and every fill settles atomically back to both wallets.</p>
+        <p>Unlike DEXs that rely only on automated market making, SorDex puts limit orders, market-maker quotes and project liquidity into one on-chain order book. Users get a centralised-exchange-like order-book experience while keeping custody of their assets. Projects can launch a token, run a sale, set up staking and trading mining and provide liquidity in the same market. Developers can build any action through the public API and sign it with any wallet or a Safe multisig.</p>
+        <div class="grid">
+          <div class="card"><b>Self-custody</b><span>No deposit address and no platform balance. Every action is signed in the user's wallet with user-paid gas, and the platform cannot move user funds.</span></div>
+          <div class="card"><b>On-chain order book</b><span>Escrowed limit orders and signed market-maker quotes share one book; matches are recorded on chain and settle atomically.</span></div>
+          <div class="card"><b>Complete project tooling</b><span>Token Studio, IEO, staking dividends, trading mining, market-making treasury and an open API cover issuance through liquidity operations.</span></div>
+          <div class="card"><b>Transparent rules</b><span>Fees, taxes, parameter limits, fund flows and governance permissions are fixed in contracts or guarded by timelocks, with source code published.</span></div>
+        </div>
+      </section>
+
+      <section id="architecture">
+        <h2>2. Architecture</h2>
+        <h3>Core trading contracts</h3>
+        <table>
+          <tr><th>Contract</th><th>Role</th></tr>
+          <tr><td>SorDexExchange</td><td class="d">The only contract that holds escrowed order funds and the only one that matches and settles; token allowances go here. Placing, taking, amending, cancelling and batch matching all happen here.</td></tr>
+          <tr><td>QuoteGuard</td><td class="d">Validation and risk controls for signed quotes: books, signing keys, price range, rate limits, hosting authorisation and quote voiding. It holds no funds.</td></tr>
+          <tr><td>ListingRegistry</td><td class="d">Pair registration, fee rates, project taxes, minimum order size and open time.</td></tr>
+          <tr><td>FeeVault</td><td class="d">Protocol fee accrual and splitting. Verified market makers get maker fees returned under the published rules.</td></tr>
+          <tr><td>ReferralRegistry</td><td class="d">On-chain two-level referral relationships. A binding cannot be changed once made.</td></tr>
+          <tr><td>MarketMakerRegistry</td><td class="d">Verified market-maker registry and operator management.</td></tr>
+        </table>
+        <h3>Liquidity and settlement</h3>
+        <ul>
+          <li><b>Escrowed orders</b>: a user places a limit order on chain; funds are locked in SorDexExchange and return to the wallet on fill or cancellation.</li>
+          <li><b>Signed quotes</b>: market makers sign quotes off chain. Funds stay in the maker's wallet allowance or book vault and move only on fill. Platform-hosted and self-managed market making follow the same rules.</li>
+          <li><b>Matching and settlement</b>: the backend merges escrowed orders and signed quotes into one book and calculates crossing pairs. A matcher submits a batch match transaction, and the contract validates price, size, signature and limits for each pair before atomic settlement.</li>
+          <li><b>Limit orders for major tokens</b>: a separate on-chain limit-order and swap suite covers 63 major pairs. Liquidity comes from PancakeSwap V2/V3, with a shared settlement layer enforcing a minimum output on chain.</li>
+        </ul>
+        <p>The backend only indexes on-chain events, maintains the quote pool, builds unsigned transactions and serves data. It holds no assets and cannot sign for users. The browser builds the transaction, the wallet confirms it and the chain executes it.</p>
+      </section>
+
+      <section id="spot">
+        <h2>3. Spot trading</h2>
+        <p>The spot market is quoted in USDT on BSC. Each pair has an on-chain price tick, minimum order size and minimum notional.</p>
+        <h3>Order types</h3>
+        <ul>
+          <li><b>Limit order</b>: choose price and size. Funds are locked immediately when resting; unfilled size can be cancelled or re-priced at any time.</li>
+          <li><b>Market order</b>: fills immediately against the book with a minimum-received guarantee.</li>
+          <li><b>Quick Trade</b>: a direct swap against on-chain routing without using the order book, with configurable slippage and minimum received.</li>
+          <li><b>Native BNB</b>: buy with BNB or receive BNB directly, without manual wrapping.</li>
+        </ul>
+        <h3>Fees</h3>
+        <p>The default protocol fee is 0.10% for makers and 0.30% for takers. Governance can adjust per pair, with a hard cap of 0.50% for takers. Projects may set a trading tax within on-chain limits; it is charged in the quote asset per side and shown to the user before the order. Fees accrue to FeeVault for distribution and never touch user principal.</p>
+        <h3>Protections</h3>
+        <ul>
+          <li>Self-trade protection: an address's own buy and sell orders do not match each other.</li>
+          <li>Signed quotes are bound by price range, outflow limits per time window, minimum size and expiry.</li>
+          <li>Fee-on-transfer tokens are supported; the tax is the sum of the measured transfer tax and the project's declared tax.</li>
+          <li>The account page shows wallet balances, open orders, fill history and PnL.</li>
+        </ul>
+      </section>
+
+      <section id="limit">
+        <h2>4. Limit orders and swaps for major tokens</h2>
+        <p>For 63 major pairs such as BTC, ETH, BNB and SOL, SorDex provides a fully on-chain limit-order and aggregated-swap suite. It uses the same wallet experience as the main order book, with liquidity routed to PancakeSwap V2/V3.</p>
+        <h3>Two order modes</h3>
+        <table>
+          <tr><th>Mode</th><th>Where funds sit</th><th>How it works</th></tr>
+          <tr><td>Escrow order</td><td class="d">Locked in EscrowOrderBook</td><td class="d">Assets move into the order-book contract when the order is placed and are returned on fill, cancellation or expiry.</td></tr>
+          <tr><td>Signature order</td><td class="d">In the wallet, approved to Settlement</td><td class="d">The order is registered with an EIP-712 signature without moving assets; Settlement pulls funds on fill. Supports smart-contract wallets (ERC-1271).</td></tr>
+        </table>
+        <h3>Settlement and routing</h3>
+        <ul>
+          <li><b>Shared settlement</b>: Settlement enforces the minimum output, balance differences and fee splitting. Every order executes only if the on-chain conditions and its limit price are met.</li>
+          <li><b>Adapter allowlist</b>: only adapters registered in AdapterRegistry can be used, currently PancakeSwap V2 and V3. Adapters use fixed call construction and never accept arbitrary calldata.</li>
+          <li><b>Aggregated swaps</b>: SwapRouter executes a route chosen off chain, supporting V2/V3 multi-hop, split routes and native BNB in or out, with the minimum output after fees enforced on chain.</li>
+          <li><b>Execution</b>: any address or public keeper can execute a limit order. The keeper earns a share of the execution surplus; it never custodies user assets and has no special privileges.</li>
+        </ul>
+        <h3>Fees</h3>
+        <p>The protocol fee is 0.05% of the trade value plus a fixed execution fee of 0.02 USDT. Both are snapshotted when an order is created, so later parameter changes do not affect existing orders. Orders can carry an expiry, after which funds can be reclaimed. The contract's current settings and the page preview are authoritative.</p>
+      </section>
+
+      <section id="ieo">
+        <h2>5. IEO launchpad</h2>
+        <p>IEO is an on-chain launch tool for projects. A project issues a fixed-supply token, configures the sale model, allocation, vesting and tax, and after the sale PoolManager seeds liquidity into the main SorDex spot market so the token starts trading directly.</p>
+        <h3>Pricing models</h3>
+        <table>
+          <tr><th>Model</th><th>Description</th></tr>
+          <tr><td>Same price</td><td class="d">Everyone subscribes at one price, with optional per-address minimum and maximum and a total hard cap.</td></tr>
+          <tr><td>Quantity tiers</td><td class="d">Price and allocation change by cumulative quantity sold.</td></tr>
+          <tr><td>Round tiers</td><td class="d">The sale is divided into timed rounds, each with its own price, allocation and window.</td></tr>
+          <tr><td>Dutch auction</td><td class="d">The price falls over time from a start price to a reserve price. Everyone settles at the final price and overpayment is refunded.</td></tr>
+          <tr><td>Uniform clearing auction</td><td class="d">Participants bid price and size; at the end all fill at one clearing price that sells the whole allocation.</td></tr>
+          <tr><td>Lottery</td><td class="d">Fixed-price subscriptions with on-chain randomness selecting winners; losing subscriptions can be refunded.</td></tr>
+          <tr><td>Staking mining</td><td class="d">No raise; tokens are distributed by staked amount and duration, and principal can be returned.</td></tr>
+        </table>
+        <h3>Launch settings</h3>
+        <ul>
+          <li><b>Access</b>: open, allowlist, token-holding threshold and per-address minimum or maximum can be combined.</li>
+          <li><b>Refunds and withdrawal</b>: if the soft cap is missed, refunds follow the configured rule; whether subscribers can withdraw during the sale is configurable.</li>
+          <li><b>Vesting</b>: subscriber allocation can have an upfront unlock, cliff and linear release; team allocation is configured separately.</li>
+          <li><b>Tax and dividends</b>: optional transfer tax; the tax vault can direct its dividend bucket to a staking campaign or dividend contract.</li>
+          <li><b>Liquidity</b>: the listing allocation and raise proceeds seed PoolManager at the configured ratio to create and host a market-making book on the main exchange.</li>
+          <li><b>Quote asset</b>: real USDT on mainnet. The current mainnet deployment enables the base pricing models with a 1% service fee on the amount raised; rounds that are refunded on failure are not charged. The project page shows the final terms.</li>
+        </ul>
+      </section>
+
+      <section id="studio">
+        <h2>6. Token Studio</h2>
+        <p>Token Studio lets a project create its own token in minutes and connect it to the platform's growth modules. It offers standard and tax-supported token implementations, with no migration or redeployment needed afterwards.</p>
+        <ul>
+          <li><b>Create a token</b>: set name, symbol, supply, decimals and optional transfer tax. The tax rate is capped in the contract, and the platform share is sent to the Safe multisig.</li>
+          <li><b>Four binding buckets</b>: a Studio token can reserve allocations for IEO, staking dividends, trading mining and the market-making treasury. Each bucket can only be bound by the token's creator to the matching platform factory, preventing third-party claims.</li>
+          <li><b>Next steps</b>: once bound, the creator can launch an IEO, create a staking campaign, start trading mining or deploy a dedicated treasury, all from the project workspace.</li>
+          <li><b>Permissions</b>: the Studio admin, platform revenue address and bound-target admins are the platform Safe multisig. The Studio keeper performs on-chain maintenance only and cannot withdraw user or project assets.</li>
+        </ul>
+      </section>
+
+      <section id="staking">
+        <h2>7. Staking dividends</h2>
+        <p>Staking dividends let a project distribute rewards to token holders who stake. Only one active campaign is allowed per token at a time. StakingFactory deploys each campaign as a clone, with rules visible on chain.</p>
+        <ul>
+          <li><b>Stake takes effect immediately</b>: a stake starts earning at once with no lock-up period.</li>
+          <li><b>Daily settlement</b>: at 00:00 UTC each day, the daily budget is the pool balance times the release ratio (20% by default, maximum 50%), split pro rata by stake at that time. If no one is staked or the pool is short, the budget rolls over.</li>
+          <li><b>Withdrawal request</b>: withdrawing principal requires a request first. The lock is 24 hours by default (maximum 7 days). The stake keeps earning during the lock and until claimed; it can be cancelled before expiry and claimed after.</li>
+          <li><b>Thresholds and pricing</b>: a project can set a minimum stake in token units or USD value. StakingOracle converts from PancakeSwap reserves; staking is rejected if no price is available.</li>
+          <li><b>Funding</b>: the project can top up the pool. After the campaign ends, the owner can reclaim the unallocated balance; credited rewards and user principal are unaffected. Tax tokens can point the tax vault's dividend bucket to the campaign.</li>
+          <li><b>Parameter changes</b>: rule changes require a project proposal and a 48-hour timelock; the platform admin can cancel a proposal in an emergency.</li>
+        </ul>
+      </section>
+
+      <section id="mining">
+        <h2>8. Trading mining</h2>
+        <p>Trading mining is a project-funded trading incentive for its own token pair. The project deposits reward tokens into an isolated campaign contract. The platform calculates eligible trades daily and publishes Merkle proofs; users claim on chain with their proofs, and every step is verifiable.</p>
+        <h3>Two rule types</h3>
+        <table>
+          <tr><th>Rule</th><th>Allocation</th></tr>
+          <tr><td>Volume rebate</td><td class="d">Tokens are rebated by the buy and sell legs' traded value, with optional per-address and network-wide daily value caps.</td></tr>
+          <tr><td>Daily fixed pool</td><td class="d">A fixed number of tokens is distributed each day in proportion to each address's effective traded value, with an optional per-address cap. If the reserve is short, the day is scaled down.</td></tr>
+        </table>
+        <h3>Process and safeguards</h3>
+        <ol class="steps">
+          <li>The project creates a campaign through MiningFactory: it binds an approved token/USDT pair, picks the rule and deposits reward tokens.</li>
+          <li>After each UTC day, the settlement service calculates the day's allocation from on-chain trades and reference prices, then submits a Merkle root on chain.</li>
+          <li>During the challenge window, the risk role can cancel an abnormal day. Once finalised, rewards are released linearly under the configured schedule.</li>
+          <li>Users see their entitlement on the site and claim to their own wallet with a Merkle proof.</li>
+        </ol>
+        <ul>
+          <li>Isolated funds: each campaign has its own contract holding only that campaign's token. No function lets an admin or keeper move committed tokens.</li>
+          <li>Rule changes need a 48-hour timelock and apply only to days proposed after the change, never retroactively.</li>
+          <li>After the campaign ends, the project can reclaim only the balance never committed to any day.</li>
+        </ul>
+      </section>
+
+      <section id="market-making">
+        <h2>9. Market making and treasury</h2>
+        <p>Liquidity is central to an order book. SorDex offers permissionless listing, platform-hosted market making, self-managed market making and a non-withdrawable treasury for projects, so each project can provide depth in its own way.</p>
+        <h3>Listing and books</h3>
+        <ol class="steps">
+          <li>A project creates a USDT pair on chain, setting tick, minimum order size and open time, and pays the listing fee.</li>
+          <li>It deposits both tokens into a market-making book. Funds can sit in the book vault or stay in the project's wallet with an allowance to the exchange.</li>
+          <li>It chooses who quotes: platform hosting, the project's own bot (a signing key) or a registered external market maker.</li>
+          <li>It sets a price range and a maximum outflow per time window as hard limits on quotes.</li>
+        </ol>
+        <h3>Hosted strategy</h3>
+        <p>The default hosted strategy does not copy a constant-product curve; it works natively with an order book. Capital is concentrated in a band around the mid price, with levels and width scaled to capital. The spread widens automatically with measured volatility, and quote prices skew when inventory becomes imbalanced to pull it back. Anchor moves follow a rate limit with double confirmation, and abnormal prices clear the book instead of quoting. The rules are public and identical for everyone.</p>
+        <h3>Market-making treasury (StudioTreasury)</h3>
+        <ul>
+          <li><b>Non-withdrawable</b>: the treasury has no withdraw or transfer function. Funds can leave only through allowlisted modules: the main exchange, the major-token settlement contract and SwapRouter.</li>
+          <li><b>Authorised traders</b>: a project can authorise multiple trader or bot addresses. Each gets its own on-chain trading sub-account, so different traders do not trip self-trade protection against each other.</li>
+          <li><b>Risk controls</b>: per-transaction and per-window limits are estimated in the quote asset. A guardian can only pause, not resume or move funds. Admin changes use two-step confirmation and timelocks.</li>
+          <li><b>Auditable</b>: every trade, authorisation change and parameter update is recorded on chain, with audit and trade details on the site.</li>
+        </ul>
+        <p>Verified market makers registered in MarketMakerRegistry have their maker fees fully returned under the published rules, claimable by period. External market makers submit signed quotes with an API key that can only quote and can never withdraw or move funds.</p>
+      </section>
+
+      <section id="referral">
+        <h2>10. Referrals and campaigns</h2>
+        <h3>Referral rebates</h3>
+        <ul>
+          <li>A user binds a referrer with one wallet signature from an invite link or code. The relationship is stored in ReferralRegistry on chain and cannot be changed afterwards.</li>
+          <li>The system tracks level-one and level-two referrals. Rebates come only from the taker fees actually paid by referred users, at the tier rates published by the platform, and settle once a day. They never touch user principal and are not a fixed yield.</li>
+          <li>The platform configures rates, budget caps and payout periods. The referral page shows the history.</li>
+        </ul>
+        <h3>Community campaigns</h3>
+        <p>Campaigns are configuration-driven. Eligible users who complete social tasks (follow on X, join the Telegram group) and trading tasks share a prize pool. Registration requires a wallet signature; each X or Telegram account can bind to one address per campaign to prevent duplicate claims. The pool is split equally among eligible users; when there are too many users or the per-user amount is too low, the top traders are selected instead, with a per-address cap. Settlement lists are public, and payouts can be checked on the campaign page.</p>
+      </section>
+
+      <section id="api">
+        <h2>11. Public API</h2>
+        <p>Every SorDex action can be built through the public API. The API never signs or custodies funds; it constructs, simulates and returns transactions.</p>
+        <ul>
+          <li><b>Public transaction API</b>: covers spot orders and cancellation, listing, book configuration, IEO launch and subscription, Token Studio, staking, trading mining and treasury operations. Each call is simulated on chain first and returns a readable reason on failure. Output can be plain calls, a Safe batch file or an EIP-5792 bundle.</li>
+          <li><b>Read-only market API</b>: pairs, merged order book, trades, candles, orders, account state and an aggregator-standard market feed.</li>
+          <li><b>Market-maker API</b>: a funding address signs to obtain an API key bound to that address and an IP allowlist. The key can only submit quotes and cannot withdraw or move funds.</li>
+          <li><b>Automated trading API</b>: authorises an agent wallet for programmatic orders. The agent authenticates with EIP-712 and has no withdrawal permission.</li>
+        </ul>
+        <p>Full endpoints, contract calls, signing structures and error codes are in the <a href="/api.html">API reference</a>.</p>
+      </section>
+
+      <section id="security">
+        <h2>12. Security and governance</h2>
+        <ul>
+          <li><b>Non-custodial design</b>: no deposits or withdrawals, and the platform holds no user private keys. Core trading contracts are not upgradeable and have no owner function that can move escrowed user funds.</li>
+          <li><b>Multisig governance</b>: the admin of the main exchange, IEO, Token Studio, staking, trading mining, treasury and the major-token limit-order suite is one Safe multisig (3 of 4).</li>
+          <li><b>Timelocks and hard caps</b>: fund-related parameter changes have a 48-hour timelock, address changes 3 days and other settings 1 hour. Taker fees, project tax, token tax and mining parameters have hard caps written into the contracts.</li>
+          <li><b>Emergency controls</b>: the risk role can pause a pair or cancel an abnormal day, but pausing cannot change ownership of funds, and resuming requires governance.</li>
+          <li><b>Publicly verifiable</b>: all contracts are verified on BscScan; key contracts have gone through multiple independent audits with findings fixed; the open-source frontend is released under GPL-3.0.</li>
+          <li><b>Vulnerability reports</b>: please report security issues privately through the channel listed in the repository, not in a public issue.</li>
+        </ul>
+      </section>
+
+      <section id="risks">
+        <h2>13. Risks</h2>
+        <div class="note warn">This whitepaper explains platform mechanics only. It is not investment advice, a securities offering or a promise of returns.</div>
+        <ul>
+          <li><b>Contract risk</b>: smart contracts may still contain undiscovered defects. Despite audits and verification, users should assess risk themselves and start small.</li>
+          <li><b>Market risk</b>: price volatility, thin depth and slippage can cause losses. Limit orders are not guaranteed to fill.</li>
+          <li><b>Project risk</b>: IEOs, Token Studio tokens, staking and trading mining are initiated by projects. A project's operations, token mechanics, transfer tax or freeze functions can affect liquidity and value; the platform does not endorse them.</li>
+          <li><b>Reward risk</b>: staking dividends and trading mining come from project-funded budgets and are not fixed yield. Exhausted budgets or rule changes affect future distributions.</li>
+          <li><b>Operational risk</b>: users must safeguard wallet keys and approvals, and check the contract, amount and permission shown before signing.</li>
+          <li><b>Regulatory risk</b>: rules on digital assets differ by jurisdiction. Users are responsible for complying with local law.</li>
+        </ul>
+      </section>
+
+      <div class="foot">SORDEX · Non-custodial spot order-book DEX · This page describes the platform's overall mechanics; current parameters and contract addresses follow the on-chain configuration and API reference</div>
+    </div>
+  </main>
+</div>
+
+<script src="/whitepaper-lang.js"></script>
+</body>
+</html>
